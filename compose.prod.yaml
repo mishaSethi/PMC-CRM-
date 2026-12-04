@@ -1,0 +1,16 @@
+# Production overrides. Use together with compose.yaml:
+#   docker compose -f compose.yaml -f compose.prod.yaml up -d --build
+#
+# Differences from local development:
+#   - the database is NOT published on any host port (only the app can reach it)
+#   - the app is published for a TLS-terminating reverse proxy in front of it
+# Provide secrets through the host's secret mechanism or an .env file that is
+# readable only by the deploy user. See docs/production-requirements.md.
+
+services:
+  db:
+    ports: !reset []
+
+  app:
+    ports: !override
+      - "127.0.0.1:${APP_HOST_PORT:-3000}:3000"

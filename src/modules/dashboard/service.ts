@@ -1,0 +1,148 @@
+import "server-only";
+
+import { sql, type SQL } from "drizzle-orm";
+import { getDb } from "@/db/client";
+import type { CurrentUser } from "@/lib/auth/dal";
+import type { Scope } from "@/lib/rbac/permissions";
+import { scopeWhere } from "@/modules/calls/service";
+
+/**
+ * Dashboard figures, all computed from the calls imported from Xelion and
+ * limited to the calls the user may see. Buckets follow the clinic's time zone.
+ */
+
+export const RANGES = {
+  day: { label: "Daily", unit: "day", buckets: 30, description: "Last 30 days" },
+  week: { label: "Weekly", unit: "week", buckets: 12, description: "Last 12 weeks" },
+  month: { label: "Monthly", unit: "month", buckets: 12, description: "Last 12 months" },
+} as const;
+export type Range = keyof typeof RANGES;
+
+export function parseRange(v: string | string[] | undefined): Range {
+  const s = Array.isArray(v) ? v[0] : v;
+  return s === "week" || s === "month" ? s : "day";
+}
+
+/** Start of the first bucket (clinic time), as a timestamptz SQL expression. */
+function rangeStart(range: Range, tz: string): SQL {
+  const r = RANGES[range];
+  const back = `${r.buckets - 1} ${r.unit}s`;
+  return sql`((date_trunc(${r.unit}, now() at time zone ${tz}) - ${back}::interval) at time zone ${tz})`;
+}
+
+function scopeSql(user: CurrentUser, scope: Scope): SQL {
+  return scopeWhere(user, scope) ?? sql`true`;
+}
+
+const int = (v: unknown) => Number(v ?? 0);
+
+export async function getSummary(user: CurrentUser, scope: Scope, range: Range, tz: string) {
+  const { rows } = await getDb().execute(sql`
+    select
+      count(*) as total,
+      count(*) filter (where direction = 'inbound') as incoming,
+      count(*) filter (where direction = 'outbound') as outgoing,
+      count(*) filter (where direction = 'inbound' and outcome = 'answered') as answered,
+      count(*) filter (where direction = 'inbound' and outcome = 'missed') as missed,
+      count(*) filter (where direction = 'inbound' and outcome = 'voicemail') as voicemail,
+      count(*) filter (where recording_available) as with_recording,
+      count(distinct from_number) filter (where direction = 'inbound') as unique_callers,
+      count(*) filter (where started_at >= date_trunc('day', now() at time zone ${tz}) at time zone ${tz}) as today
+    from calls
+    where started_at >= ${rangeStart(range, tz)} and ${scopeSql(user, scope)}
+  `);
+  const r = rows[0] ?? {};
+  return {
+    total: int(r.total),
+    incoming: int(r.incoming),
+    outgoing: int(r.outgoing),
+    answered: int(r.answered),
+    missed: int(r.missed),
+    voicemail: int(r.voicemail),
+    withRecording: int(r.with_recording),
+    uniqueCallers: int(r.unique_callers),
+    today: int(r.today),
+  };
+}
+
+export type ActivityPoint = { key: string; answered: number; missed: number; voicemail: number; outgoing: number };
+
+/** Incoming calls per bucket split by result, plus outgoing; empty buckets are included as zero. */
+export async function getActivity(user: CurrentUser, scope: Scope, range: Range, tz: string): Promise<ActivityPoint[]> {
+  const r = RANGES[range];
+  const { rows } = await getDb().execute(sql`
+    with b as (
+      select generate_series(
+        date_trunc(${r.unit}, now() at time zone ${tz}) - ${`${r.buckets - 1} ${r.unit}s`}::interval,
+        date_trunc(${r.unit}, now() at time zone ${tz}),
+        ${`1 ${r.unit}`}::interval
+      ) as bucket
+    ), c as (
+      select
+        date_trunc(${r.unit}, started_at at time zone ${tz}) as bucket,
+        count(*) filter (where direction = 'inbound' and outcome = 'answered') as answered,
+        count(*) filter (where direction = 'inbound' and outcome = 'missed') as missed,
+        count(*) filter (where direction = 'inbound' and outcome = 'voicemail') as voicemail,
+        count(*) filter (where direction = 'outbound') as outgoing
+      from calls
+      where started_at >= ${rangeStart(range, tz)} and ${scopeSql(user, scope)}
+      group by 1
+    )
+    select to_char(b.bucket, 'YYYY-MM-DD') as key,
+           coalesce(c.answered, 0) as answered, coalesce(c.missed, 0) as missed,
+           coalesce(c.voicemail, 0) as voicemail, coalesce(c.outgoing, 0) as outgoing
+    from b left join c on c.bucket = b.bucket
+    order by b.bucket
+  `);
+  return rows.map((row) => ({
+    key: String(row.key),
+    answered: int(row.answered),
+    missed: int(row.missed),
+    voicemail: int(row.voicemail),
+    outgoing: int(row.outgoing),
+  }));
+}
+
+export async function getByLocation(user: CurrentUser, scope: Scope, range: Range, tz: string) {
+  const { rows } = await getDb().execute(sql`
+    select phone_line_name as name,
+           count(*) filter (where direction = 'inbound') as incoming,
+           count(*) filter (where direction = 'inbound' and outcome = 'missed') as missed
+    from calls
+    where started_at >= ${rangeStart(range, tz)} and ${scopeSql(user, scope)} and phone_line_name is not null
+    group by 1 order by 2 desc
+  `);
+  return rows.map((row) => ({ name: String(row.name), incoming: int(row.incoming), missed: int(row.missed) }));
+}
+
+export async function getTopStaff(user: CurrentUser, scope: Scope, range: Range, tz: string) {
+  const { rows } = await getDb().execute(sql`
+    select max(xelion_user_name) as name, xelion_user_ref as ref,
+           count(*) filter (where direction = 'inbound' and outcome = 'answered') as answered,
+           count(*) filter (where direction = 'outbound') as outgoing
+    from calls
+    where started_at >= ${rangeStart(range, tz)} and ${scopeSql(user, scope)} and xelion_user_ref is not null
+    group by xelion_user_ref order by count(*) desc limit 8
+  `);
+  return rows.map((row) => ({
+    ref: String(row.ref),
+    name: row.name ? String(row.name) : null,
+    answered: int(row.answered),
+    outgoing: int(row.outgoing),
+  }));
+}
+
+export async function getRecentMissed(user: CurrentUser, scope: Scope) {
+  const { rows } = await getDb().execute(sql`
+    select id, started_at, from_number, phone_line_name
+    from calls
+    where direction = 'inbound' and outcome = 'missed' and ${scopeSql(user, scope)}
+    order by started_at desc limit 6
+  `);
+  return rows.map((row) => ({
+    id: String(row.id),
+    startedAt: new Date(row.started_at as string | Date),
+    fromNumber: row.from_number ? String(row.from_number) : null,
+    line: row.phone_line_name ? String(row.phone_line_name) : null,
+  }));
+}

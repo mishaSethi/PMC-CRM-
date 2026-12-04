@@ -1,0 +1,200 @@
+import "server-only";
+
+import { and, count, desc, eq, gte, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
+import { getDb } from "@/db/client";
+import { calls, teamMembers } from "@/db/schema";
+import type { CurrentUser } from "@/lib/auth/dal";
+import { resolveScope, type Scope } from "@/lib/rbac/permissions";
+
+/**
+ * Reading calls imported from Xelion, limited to what the user may see:
+ *   calls.read.all  - every call
+ *   calls.read.team - calls handled by members of teams the user manages, and their own
+ *   calls.read.own  - calls handled by the user (needs their Xelion user mapped)
+ */
+
+export const PERIODS = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days", all: "All time" } as const;
+export type Period = keyof typeof PERIODS;
+export const OUTCOMES = { answered: "Answered", missed: "Missed", voicemail: "Voicemail", outbound: "Outgoing", unknown: "Unknown" } as const;
+export type Outcome = keyof typeof OUTCOMES;
+
+export type CallFilters = {
+  period: Period;
+  direction?: "inbound" | "outbound";
+  outcome?: Outcome;
+  recording?: boolean;
+  /** Phone line (location) name, e.g. "London". */
+  line?: string;
+  /** Matches caller/receiver number or name, or the Xelion user. */
+  q?: string;
+  page: number;
+};
+
+export const PAGE_SIZE = 50;
+
+export function callsScope(user: CurrentUser): Scope | null {
+  return resolveScope(user.permissions, "calls.read");
+}
+
+/** The Leads screen shows the same Xelion call data, governed by the leads.read permission. */
+export function leadsScope(user: CurrentUser): Scope | null {
+  return resolveScope(user.permissions, "leads.read");
+}
+
+export function scopeWhere(user: CurrentUser, scope: Scope): SQL | undefined {
+  if (scope === "all") return undefined;
+  if (scope === "own") return eq(calls.assignedUserId, user.id);
+  const managedTeams = getDb()
+    .select({ teamId: teamMembers.teamId })
+    .from(teamMembers)
+    .where(and(eq(teamMembers.userId, user.id), eq(teamMembers.memberRole, "manager")));
+  const teamUsers = getDb().select({ userId: teamMembers.userId }).from(teamMembers).where(inArray(teamMembers.teamId, managedTeams));
+  return or(eq(calls.assignedUserId, user.id), inArray(calls.assignedUserId, teamUsers));
+}
+
+/** Start of the period in the clinic's time zone. */
+function periodStart(period: Period, timeZone: string): Date | null {
+  if (period === "all") return null;
+  const now = new Date();
+  if (period === "7d") return new Date(now.getTime() - 7 * 86400_000);
+  if (period === "30d") return new Date(now.getTime() - 30 * 86400_000);
+  // "today": midnight in the clinic's zone.
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
+      .formatToParts(now)
+      .map((p) => [p.type, p.value]),
+  );
+  const zonedNowAsUtc = Date.UTC(+parts.year!, +parts.month! - 1, +parts.day!, +parts.hour!, +parts.minute!, +parts.second!);
+  const offset = zonedNowAsUtc - Math.floor(now.getTime() / 1000) * 1000;
+  return new Date(Date.UTC(+parts.year!, +parts.month! - 1, +parts.day!) - offset);
+}
+
+function escapeLike(v: string): string {
+  return v.replace(/[\\%_]/g, (c) => `\\${c}`);
+}
+
+function filterWhere(user: CurrentUser, scope: Scope, f: Omit<CallFilters, "page">, timeZone: string, withOutcome = true): SQL | undefined {
+  const start = periodStart(f.period, timeZone);
+  const conditions: (SQL | undefined)[] = [scopeWhere(user, scope)];
+  if (start) conditions.push(gte(calls.startedAt, start));
+  if (f.direction) conditions.push(eq(calls.direction, f.direction));
+  if (withOutcome && f.outcome) conditions.push(eq(calls.outcome, f.outcome));
+  if (f.recording !== undefined) conditions.push(eq(calls.recordingAvailable, f.recording));
+  if (f.line) conditions.push(eq(calls.phoneLineName, f.line));
+  const q = f.q?.trim();
+  if (q) {
+    const like = `%${escapeLike(q)}%`;
+    // Phone numbers: also match ignoring spaces, e.g. "07700 900123" vs "+447700900123".
+    const digits = q.replace(/\D/g, "").replace(/^0/, "");
+    conditions.push(
+      or(
+        ilike(calls.fromNumber, like),
+        ilike(calls.toNumber, like),
+        ilike(calls.fromName, like),
+        ilike(calls.toName, like),
+        ilike(calls.xelionUserName, like),
+        ...(digits.length >= 4 ? [ilike(calls.fromNumber, `%${digits}%`), ilike(calls.toNumber, `%${digits}%`)] : []),
+      ),
+    );
+  }
+  return and(...conditions.filter((c): c is SQL => c !== undefined));
+}
+
+export async function listCalls(user: CurrentUser, scope: Scope, f: CallFilters, timeZone: string) {
+  const where = filterWhere(user, scope, f, timeZone);
+  const db = getDb();
+  const [rows, [{ total }]] = await Promise.all([
+    db
+      .select({
+        id: calls.id,
+        startedAt: calls.startedAt,
+        direction: calls.direction,
+        outcome: calls.outcome,
+        fromNumber: calls.fromNumber,
+        fromName: calls.fromName,
+        toNumber: calls.toNumber,
+        toName: calls.toName,
+        durationSec: calls.durationSec,
+        xelionUserName: calls.xelionUserName,
+        phoneLineName: calls.phoneLineName,
+        recordingAvailable: calls.recordingAvailable,
+      })
+      .from(calls)
+      .where(where)
+      .orderBy(desc(calls.startedAt), desc(calls.id))
+      .limit(PAGE_SIZE)
+      .offset((f.page - 1) * PAGE_SIZE),
+    db.select({ total: count() }).from(calls).where(where),
+  ]);
+  return { rows, total };
+}
+
+export type CallRow = Awaited<ReturnType<typeof listCalls>>["rows"][number];
+
+/** Counts for the summary tiles. The outcome filter is ignored so all tiles stay meaningful. */
+export async function callStats(user: CurrentUser, scope: Scope, f: Omit<CallFilters, "page">, timeZone: string) {
+  const where = filterWhere(user, scope, f, timeZone, false);
+  const n = (cond: SQL) => sql<number>`count(*) filter (where ${cond})`.mapWith(Number);
+  const [row] = await getDb()
+    .select({
+      total: count(),
+      inbound: n(sql`${calls.direction} = 'inbound'`),
+      outbound: n(sql`${calls.direction} = 'outbound'`),
+      answered: n(sql`${calls.direction} = 'inbound' and ${calls.outcome} = 'answered'`),
+      missed: n(sql`${calls.direction} = 'inbound' and ${calls.outcome} = 'missed'`),
+      voicemail: n(sql`${calls.direction} = 'inbound' and ${calls.outcome} = 'voicemail'`),
+      withRecording: n(sql`${calls.recordingAvailable}`),
+      uniqueCallers: sql<number>`count(distinct ${calls.fromNumber}) filter (where ${calls.direction} = 'inbound')`.mapWith(Number),
+    })
+    .from(calls)
+    .where(where);
+  return row!;
+}
+
+/** One call, only if the user may see it. */
+export async function getCallForUser(user: CurrentUser, id: string) {
+  const scope = callsScope(user);
+  if (!scope) return null;
+  const [row] = await getDb()
+    .select({ id: calls.id, xelionOid: calls.xelionOid, recordingAvailable: calls.recordingAvailable })
+    .from(calls)
+    .where(and(eq(calls.id, id), scopeWhere(user, scope)))
+    .limit(1);
+  return row ?? null;
+}
+
+/** Phone line (location) names seen in Xelion calls, for the filter list. */
+export async function listPhoneLineNames(): Promise<string[]> {
+  const rows = await getDb()
+    .selectDistinct({ name: calls.phoneLineName })
+    .from(calls)
+    .where(sql`${calls.phoneLineName} is not null`)
+    .orderBy(calls.phoneLineName);
+  return rows.map((r) => r.name!);
+}
+
+export async function markRecordingMissing(id: string) {
+  await getDb()
+    .update(calls)
+    .set({ recordingAvailable: false, recordingCheckedAt: new Date() })
+    .where(eq(calls.id, id));
+}
+
+/** Parses ?period=&direction=&outcome=&recording=&q=&page= into filters (unknown values are ignored). */
+export function parseCallFilters(sp: Record<string, string | string[] | undefined>, defaults: Partial<CallFilters> = {}): CallFilters {
+  const one = (k: string) => (Array.isArray(sp[k]) ? sp[k][0] : sp[k]);
+  const period = one("period");
+  const direction = one("direction");
+  const outcome = one("outcome");
+  const recording = one("recording");
+  const page = Number(one("page"));
+  return {
+    period: period && period in PERIODS ? (period as Period) : (defaults.period ?? "30d"),
+    direction: direction === "inbound" || direction === "outbound" ? direction : defaults.direction,
+    outcome: outcome && outcome in OUTCOMES ? (outcome as Outcome) : defaults.outcome,
+    recording: recording === "yes" ? true : recording === "no" ? false : defaults.recording,
+    line: one("line")?.slice(0, 100) || undefined,
+    q: one("q")?.slice(0, 100) || undefined,
+    page: Number.isInteger(page) && page > 0 && page < 100_000 ? page : 1,
+  };
+}

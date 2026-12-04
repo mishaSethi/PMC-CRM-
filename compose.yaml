@@ -1,0 +1,141 @@
+# PMC CRM - Docker Compose
+#
+# Everything runs in Docker. After the first build, start and stop the
+# "pmc-crm" group from Docker Desktop; the app is on http://localhost:3000.
+#
+#   docker compose up -d --build    # first time, and after every code update
+#   docker compose stop             # stop (data is kept)
+#   docker compose down -v          # remove containers AND DELETE the database volume
+#
+# Services:
+#   db     PostgreSQL, data kept in the "pgdata" volume
+#   setup  one-off: applies migrations, then syncs reference data, then exits
+#   app    the CRM web application (starts only after setup succeeds)
+#   worker background Xelion sync (call history import + new calls)
+#   semble-worker  background Semble sync (read-only: patients + bookings)
+#
+# Production differences live in compose.prod.yaml.
+
+name: pmc-crm
+
+x-container-db-url: &container-db-url postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+
+# Xelion settings shared by the app (recording playback, connection test) and the worker (sync).
+x-xelion-env: &xelion-env
+  XELION_ENABLED: ${XELION_ENABLED:-false}
+  XELION_BASE_URL: ${XELION_BASE_URL:-}
+  XELION_USERNAME: ${XELION_USERNAME:-}
+  XELION_PASSWORD: ${XELION_PASSWORD:-}
+  XELION_APP_KEY: ${XELION_APP_KEY:-}
+  XELION_USER_SPACE: ${XELION_USER_SPACE:-pmc-crm}
+  XELION_SESSION_TOKEN: ${XELION_SESSION_TOKEN:-}
+  XELION_POLL_INTERVAL_SECONDS: ${XELION_POLL_INTERVAL_SECONDS:-120}
+
+# Semble settings shared by the app (connection test) and the Semble worker (sync). Read-only.
+x-semble-env: &semble-env
+  SEMBLE_ENABLED: ${SEMBLE_ENABLED:-false}
+  SEMBLE_API_URL: ${SEMBLE_API_URL:-https://open.semble.io/graphql}
+  SEMBLE_API_TOKEN: ${SEMBLE_API_TOKEN:-}
+  SEMBLE_POLL_INTERVAL_SECONDS: ${SEMBLE_POLL_INTERVAL_SECONDS:-300}
+  SEMBLE_BOOKINGS_FROM: ${SEMBLE_BOOKINGS_FROM:-2020-01-01}
+  SEMBLE_BOOKINGS_DAYS_AHEAD: ${SEMBLE_BOOKINGS_DAYS_AHEAD:-365}
+
+services:
+  db:
+    container_name: pmc-crm-database
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      # Localhost only – lets database tools on this PC connect. Removed in compose.prod.yaml.
+      - "127.0.0.1:${DB_HOST_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  setup:
+    container_name: pmc-crm-setup
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: tools
+    # Both steps are safe to repeat on every start.
+    command: ["sh", "-c", "npm run db:migrate && npm run db:seed"]
+    environment:
+      DATABASE_URL: *container-db-url
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    # Fixed name for Docker Desktop. Remove it if the app ever needs several replicas.
+    container_name: pmc-crm-app
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: runner
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: *container-db-url
+      DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-10}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      SETUP_TOKEN: ${SETUP_TOKEN:-}
+      <<: *xelion-env
+      SEMBLE_ENABLED: ${SEMBLE_ENABLED:-false}
+      SEMBLE_API_URL: ${SEMBLE_API_URL:-https://open.semble.io/graphql}
+      SEMBLE_API_TOKEN: ${SEMBLE_API_TOKEN:-}
+      TRANSCRIPTION_ENABLED: ${TRANSCRIPTION_ENABLED:-false}
+      AI_ANALYSIS_ENABLED: ${AI_ANALYSIS_ENABLED:-false}
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  worker:
+    # Background Xelion sync: historical import and polling for new calls.
+    # Idle (does nothing) until Xelion is switched on and approved in Settings → Xelion.
+    container_name: pmc-crm-worker
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: tools
+    command: ["npm", "run", "worker"]
+    restart: unless-stopped
+    init: true
+    environment:
+      DATABASE_URL: *container-db-url
+      DATABASE_POOL_MAX: 3
+      <<: *xelion-env
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  semble-worker:
+    # Background Semble sync: reads patients and bookings (never writes to Semble).
+    # Idle until Semble is switched on and approved in Settings → Semble.
+    container_name: pmc-crm-semble-worker
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: tools
+    command: ["npm", "run", "worker:semble"]
+    restart: unless-stopped
+    init: true
+    environment:
+      DATABASE_URL: *container-db-url
+      DATABASE_POOL_MAX: 3
+      <<: *semble-env
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:

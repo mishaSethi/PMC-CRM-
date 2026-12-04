@@ -1,0 +1,22 @@
+import { Suspense } from "react";
+import { HeaderActions, HeaderActionsSkeleton } from "@/components/layout/header-actions";
+import { Sidebar } from "@/components/layout/sidebar";
+import { Topbar } from "@/components/layout/topbar";
+
+export default function CrmLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="min-h-screen lg:flex">
+      <Sidebar />
+      <div className="min-w-0 flex-1">
+        <Topbar
+          actions={
+            <Suspense fallback={<HeaderActionsSkeleton />}>
+              <HeaderActions />
+            </Suspense>
+          }
+        />
+        <main className="mx-auto w-full max-w-[1920px] px-4 py-6 sm:px-6 lg:px-8">{children}</main>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,108 @@
+import { z } from "zod";
+
+/**
+ * Server-side environment configuration, validated with Zod.
+ *
+ * Read lazily through getEnv() rather than at import time, so `next build`
+ * (which has no runtime secrets) never fails on a missing variable.
+ * Never import this from client components.
+ */
+
+const flag = z
+  .enum(["true", "false", "1", "0"])
+  .default("false")
+  .transform((v) => v === "true" || v === "1");
+
+/** Optional text: empty or whitespace-only counts as "not set". */
+const optionalText = z
+  .string()
+  .optional()
+  .transform((v) => (v && v.trim() ? v.trim() : undefined));
+
+/** Optional secret: kept exactly as written (a password may start or end with a space). */
+const optionalSecret = z
+  .string()
+  .optional()
+  .transform((v) => (v ? v : undefined));
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  DATABASE_URL: z
+    .string()
+    .min(1, "DATABASE_URL is required")
+    .refine((v) => v.startsWith("postgres://") || v.startsWith("postgresql://"), {
+      message: "DATABASE_URL must be a postgres:// connection string",
+    }),
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+
+  // Public address of the app. An https:// address makes the login cookie
+  // "Secure" (sent over HTTPS only).
+  APP_URL: z.url().default("http://localhost:3000"),
+  // One-time code needed to create the first Super Admin on /setup. Required
+  // whenever APP_URL is not a localhost address. Empty means "not set".
+  SETUP_TOKEN: z
+    .string()
+    .optional()
+    .transform((v) => (v ? v : undefined))
+    .refine((v) => v === undefined || v.length >= 16, "SETUP_TOKEN must be at least 16 characters"),
+
+  // Integration kill-switches. All OFF by default. A processor also needs an
+  // "approved" record in external_processors before any data is sent to it.
+  XELION_ENABLED: flag,
+  SEMBLE_ENABLED: flag,
+  TRANSCRIPTION_ENABLED: flag,
+  AI_ANALYSIS_ENABLED: flag,
+
+  // Xelion telephony (read-only). Base URL form: https://<host>/api/v1/<tenant>/
+  XELION_BASE_URL: optionalText.pipe(
+    z
+      .url()
+      .refine((v) => v.startsWith("https://") && v.endsWith("/"), "XELION_BASE_URL must start with https:// and end with /")
+      .optional(),
+  ),
+  // Preferred: a dedicated Xelion user. The CRM logs in and renews the session itself.
+  XELION_USERNAME: optionalText,
+  XELION_PASSWORD: optionalSecret,
+  // Only needed if your Xelion provider requires one for API logins.
+  XELION_APP_KEY: optionalText,
+  // Session name shown in Xelion's server logs. Each CRM process appends its own suffix.
+  XELION_USER_SPACE: z.string().regex(/^[A-Za-z0-9_-]{1,60}$/).default("pmc-crm"),
+  // Fallback: an existing Xelion session token. Stops working when Xelion expires it.
+  XELION_SESSION_TOKEN: optionalSecret,
+  // How often the worker asks Xelion for new or changed calls.
+  XELION_POLL_INTERVAL_SECONDS: z.coerce.number().int().min(30).max(3600).default(120),
+
+  // Semble practice system (read-only: patients and bookings).
+  SEMBLE_API_URL: z
+    .url()
+    .refine((v) => v.startsWith("https://"), "SEMBLE_API_URL must start with https://")
+    .default("https://open.semble.io/graphql"),
+  // API token from Semble (Settings → Integrations → API). Give it a view-only role in Semble.
+  SEMBLE_API_TOKEN: optionalSecret,
+  // How often the worker asks Semble for new or changed patients and bookings.
+  SEMBLE_POLL_INTERVAL_SECONDS: z.coerce.number().int().min(60).max(86400).default(300),
+  // Historical booking import: bookings starting from this date …
+  SEMBLE_BOOKINGS_FROM: z.iso.date().default("2020-01-01"),
+  // … up to this many days in the future.
+  SEMBLE_BOOKINGS_DAYS_AHEAD: z.coerce.number().int().min(0).max(1825).default(365),
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+let cached: Env | undefined;
+
+export function parseEnv(source: Record<string, string | undefined>): Env {
+  const result = envSchema.safeParse(source);
+  if (!result.success) {
+    const issues = result.error.issues
+      .map((i) => `  - ${i.path.join(".") || "(root)"}: ${i.message}`)
+      .join("\n");
+    throw new Error(`Invalid environment configuration:\n${issues}`);
+  }
+  return result.data;
+}
+
+export function getEnv(): Env {
+  cached ??= parseEnv(process.env);
+  return cached;
+}

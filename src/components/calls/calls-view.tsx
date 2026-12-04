@@ -1,0 +1,247 @@
+import clsx from "clsx";
+import { ArrowDownLeft, ArrowUpRight, PhoneCall, PhoneMissed } from "lucide-react";
+import Link from "next/link";
+import { inputClass, buttonClass } from "@/components/ui/styles";
+import type { CurrentUser } from "@/lib/auth/dal";
+import { formatDateTime } from "@/lib/format";
+import { callStats, listCalls, listPhoneLineNames, OUTCOMES, PAGE_SIZE, PERIODS, type CallFilters } from "@/modules/calls/service";
+import type { Scope } from "@/lib/rbac/permissions";
+import { RecordingPlayer } from "./recording-player";
+
+const OUTCOME_STYLE: Record<string, string> = {
+  answered: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+  missed: "bg-rose-50 text-rose-700 ring-rose-200",
+  voicemail: "bg-amber-50 text-amber-800 ring-amber-200",
+  outbound: "bg-sky-50 text-sky-700 ring-sky-200",
+  unknown: "bg-slate-50 text-slate-600 ring-slate-200",
+};
+
+function duration(sec: number | null): string {
+  if (sec === null) return "—";
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return m > 0 ? `${m}m ${String(s).padStart(2, "0")}s` : `${s}s`;
+}
+
+/** Shows a UK number in the familiar national form, keeping the original in the tooltip. */
+function phone(n: string | null): string {
+  if (!n) return "—";
+  const uk = /^\+44(\d{10})$/.exec(n);
+  if (!uk) return n;
+  const d = `0${uk[1]}`;
+  return d.startsWith("07") ? `${d.slice(0, 5)} ${d.slice(5)}` : d.startsWith("02") ? `${d.slice(0, 3)} ${d.slice(3, 7)} ${d.slice(7)}` : `${d.slice(0, 5)} ${d.slice(5)}`;
+}
+
+function Party({ number, name }: { number: string | null; name: string | null }) {
+  return (
+    <div className="min-w-0">
+      <p className="font-medium tabular-nums text-slate-900" title={number ?? undefined}>
+        {phone(number)}
+      </p>
+      {name && name !== number && <p className="truncate text-xs text-slate-500">{name}</p>}
+    </div>
+  );
+}
+
+function Stat({ label, value, tone }: { label: string; value: number; tone?: "rose" | "emerald" }) {
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <p className="text-xs font-medium text-slate-500">{label}</p>
+      <p className={clsx("mt-1 text-2xl font-semibold tabular-nums", tone === "rose" ? "text-rose-700" : tone === "emerald" ? "text-emerald-700" : "text-slate-900")}>
+        {value.toLocaleString("en-GB")}
+      </p>
+    </div>
+  );
+}
+
+type Props = {
+  user: CurrentUser;
+  scope: Scope;
+  filters: CallFilters;
+  timeZone: string;
+  basePath: "/leads" | "/calls/missed";
+  /** Missed Calls page: the outcome is fixed and not offered as a filter. */
+  fixedOutcome?: "missed";
+};
+
+export async function CallsView({ user, scope, filters, timeZone, basePath, fixedOutcome }: Props) {
+  const [stats, { rows, total }, lines] = await Promise.all([
+    callStats(user, scope, filters, timeZone),
+    listCalls(user, scope, filters, timeZone),
+    listPhoneLineNames(),
+  ]);
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  const query = (extra: Partial<Record<string, string | number | undefined>>) => {
+    const p = new URLSearchParams();
+    const base = {
+      period: filters.period,
+      direction: filters.direction,
+      outcome: fixedOutcome ? undefined : filters.outcome,
+      recording: filters.recording === undefined ? undefined : filters.recording ? "yes" : "no",
+      line: filters.line,
+      q: filters.q,
+      ...extra,
+    };
+    for (const [k, v] of Object.entries(base)) if (v !== undefined && v !== "") p.set(k, String(v));
+    return `${basePath}?${p}`;
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
+        <Stat label="Total calls" value={stats.total} />
+        <Stat label="Incoming" value={stats.inbound} />
+        <Stat label="Outgoing" value={stats.outbound} />
+        <Stat label="Answered" value={stats.answered} tone="emerald" />
+        <Stat label="Missed" value={stats.missed} tone="rose" />
+        <Stat label="With recording" value={stats.withRecording} />
+      </div>
+
+      <form method="get" action={basePath} className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <label className="min-w-56 flex-1">
+          <span className="block text-xs font-medium text-slate-600">Search number or name</span>
+          <input name="q" defaultValue={filters.q} placeholder="e.g. 07700 900123" className={clsx(inputClass, "mt-1")} />
+        </label>
+        <label>
+          <span className="block text-xs font-medium text-slate-600">Period</span>
+          <select name="period" defaultValue={filters.period} className={clsx(inputClass, "mt-1")}>
+            {Object.entries(PERIODS).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className="block text-xs font-medium text-slate-600">Direction</span>
+          <select name="direction" defaultValue={filters.direction ?? ""} className={clsx(inputClass, "mt-1")}>
+            <option value="">All</option>
+            <option value="inbound">Incoming</option>
+            <option value="outbound">Outgoing</option>
+          </select>
+        </label>
+        <label>
+          <span className="block text-xs font-medium text-slate-600">Line / location</span>
+          <select name="line" defaultValue={filters.line ?? ""} className={clsx(inputClass, "mt-1")}>
+            <option value="">All</option>
+            {lines.map((l) => (
+              <option key={l} value={l}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </label>
+        {!fixedOutcome && (
+          <label>
+            <span className="block text-xs font-medium text-slate-600">Result</span>
+            <select name="outcome" defaultValue={filters.outcome ?? ""} className={clsx(inputClass, "mt-1")}>
+              <option value="">All</option>
+              {Object.entries(OUTCOMES).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label>
+          <span className="block text-xs font-medium text-slate-600">Recording</span>
+          <select name="recording" defaultValue={filters.recording === undefined ? "" : filters.recording ? "yes" : "no"} className={clsx(inputClass, "mt-1")}>
+            <option value="">All</option>
+            <option value="yes">With recording</option>
+            <option value="no">Without recording</option>
+          </select>
+        </label>
+        <button type="submit" className={buttonClass("primary")}>
+          Apply
+        </button>
+        <Link href={basePath} className={buttonClass("secondary")}>
+          Reset
+        </Link>
+      </form>
+
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        {rows.length === 0 ? (
+          <div className="flex flex-col items-center px-6 py-14 text-center">
+            <span className="flex size-12 items-center justify-center rounded-full bg-slate-100">
+              {fixedOutcome ? <PhoneMissed className="size-5 text-slate-500" aria-hidden /> : <PhoneCall className="size-5 text-slate-500" aria-hidden />}
+            </span>
+            <p className="mt-4 text-sm font-semibold text-slate-900">No calls found</p>
+            <p className="mt-1 max-w-md text-sm text-slate-600">
+              {scope === "all"
+                ? "Try a longer period or clear the filters. If no calls have been imported yet, start the import in Settings → Xelion integration."
+                : "You see calls handled by you (or your teams). Calls are linked to you once your Xelion user is mapped in User Management."}
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-3">Date &amp; time</th>
+                  <th className="px-4 py-3">From</th>
+                  <th className="px-4 py-3">To</th>
+                  <th className="px-4 py-3">Result</th>
+                  <th className="px-4 py-3">Duration</th>
+                  <th className="px-4 py-3">Handled by</th>
+                  <th className="px-4 py-3">Recording</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {rows.map((c) => (
+                  <tr key={c.id} className="align-top hover:bg-slate-50/60">
+                    <td className="whitespace-nowrap px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        {c.direction === "inbound" ? (
+                          <ArrowDownLeft className="size-4 text-teal-600" aria-label="Incoming" />
+                        ) : (
+                          <ArrowUpRight className="size-4 text-sky-600" aria-label="Outgoing" />
+                        )}
+                        <span className="tabular-nums text-slate-700">{formatDateTime(c.startedAt, timeZone)}</span>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <Party number={c.fromNumber} name={c.fromName} />
+                    </td>
+                    <td className="px-4 py-3">
+                      <Party number={c.toNumber} name={c.toName} />
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className={clsx("rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset", OUTCOME_STYLE[c.outcome])}>{OUTCOMES[c.outcome]}</span>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-700">{duration(c.durationSec)}</td>
+                    <td className="px-4 py-3 text-slate-700">
+                      {c.xelionUserName ?? "—"}
+                      {c.phoneLineName && <p className="text-xs text-slate-500">{c.phoneLineName}</p>}
+                    </td>
+                    <td className="px-4 py-3">{c.recordingAvailable ? <RecordingPlayer callId={c.id} /> : <span className="text-xs text-slate-400">None</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {total > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-slate-50/60 px-4 py-3 text-sm text-slate-600">
+            <span>
+              {((filters.page - 1) * PAGE_SIZE + 1).toLocaleString("en-GB")}–{Math.min(filters.page * PAGE_SIZE, total).toLocaleString("en-GB")} of {total.toLocaleString("en-GB")} calls
+            </span>
+            <div className="flex gap-2">
+              {filters.page > 1 && (
+                <Link href={query({ page: filters.page - 1 })} className={buttonClass("secondary")}>
+                  Previous
+                </Link>
+              )}
+              {filters.page < pages && (
+                <Link href={query({ page: filters.page + 1 })} className={buttonClass("secondary")}>
+                  Next
+                </Link>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
