@@ -1,6 +1,7 @@
 import "server-only";
 
 import { asc, eq, sql } from "drizzle-orm";
+import { cacheLife, cacheTag } from "next/cache";
 import { getDb } from "@/db/client";
 import { calls, users, userXelionAccounts } from "@/db/schema";
 
@@ -13,11 +14,24 @@ import { calls, users, userXelionAccounts } from "@/db/schema";
  *     to patients on outgoing calls
  */
 
+/**
+ * These lists aggregate every imported call, so they are cached briefly. The
+ * link action expires the tag, so a new CRM link shows straight away.
+ */
+export const DIRECTORY_CACHE_TAG = "xelion-directory";
+
+function directoryCache() {
+  cacheTag(DIRECTORY_CACHE_TAG);
+  cacheLife({ stale: 30, revalidate: 60, expire: 300 });
+}
+
 const n = (cond: ReturnType<typeof sql>) => sql<number>`count(*) filter (where ${cond})`.mapWith(Number);
 const names = (col: ReturnType<typeof sql> | typeof calls.phoneLineName) =>
   sql<string[]>`coalesce(array_agg(distinct ${col}) filter (where ${col} is not null), '{}')`;
 
 export async function listXelionUsers() {
+  "use cache";
+  directoryCache();
   const rows = await getDb()
     .select({
       ref: calls.xelionUserRef,
@@ -41,6 +55,8 @@ export async function listXelionUsers() {
 }
 
 export async function listPhoneLines() {
+  "use cache";
+  directoryCache();
   return getDb()
     .select({
       name: calls.phoneLineName,
@@ -60,6 +76,8 @@ export async function listPhoneLines() {
 
 /** Clinic numbers: the "to" number of incoming calls and the caller ID ("from") of outgoing calls. */
 export async function listClinicNumbers() {
+  "use cache";
+  directoryCache();
   const clinicNumber = sql<string>`case when ${calls.direction} = 'inbound' then ${calls.toNumber} else ${calls.fromNumber} end`;
   return getDb()
     .select({
@@ -91,6 +109,8 @@ export async function listCrmUsers() {
  * shown on calls they made.
  */
 export async function listStaffDirectory() {
+  "use cache";
+  directoryCache();
   const clinicNumber = sql`case when ${calls.direction} = 'inbound' then ${calls.toNumber} else ${calls.fromNumber} end`;
   const rows = await getDb()
     .select({

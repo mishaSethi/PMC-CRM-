@@ -1,6 +1,7 @@
 import "server-only";
 
 import { and, count, desc, eq, gte, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
+import { cacheLife } from "next/cache";
 import { getDb } from "@/db/client";
 import { calls, teamMembers } from "@/db/schema";
 import type { CurrentUser } from "@/lib/auth/dal";
@@ -41,7 +42,7 @@ export function leadsScope(user: CurrentUser): Scope | null {
   return resolveScope(user.permissions, "leads.read");
 }
 
-export function scopeWhere(user: CurrentUser, scope: Scope): SQL | undefined {
+export function scopeWhere(user: Pick<CurrentUser, "id">, scope: Scope): SQL | undefined {
   if (scope === "all") return undefined;
   if (scope === "own") return eq(calls.assignedUserId, user.id);
   const managedTeams = getDb()
@@ -165,6 +166,9 @@ export async function getCallForUser(user: CurrentUser, id: string) {
 
 /** Phone line (location) names seen in Xelion calls, for the filter list. */
 export async function listPhoneLineNames(): Promise<string[]> {
+  "use cache";
+  // Reads every call but changes only when a new line appears, so it is kept for a few minutes.
+  cacheLife("minutes");
   const rows = await getDb()
     .selectDistinct({ name: calls.phoneLineName })
     .from(calls)

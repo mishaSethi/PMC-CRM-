@@ -8,9 +8,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
       <aside className="relative hidden w-[44%] max-w-xl flex-col justify-between overflow-hidden bg-slate-900 p-10 text-white lg:flex">
         <div className="pointer-events-none absolute -right-24 -top-24 size-80 rounded-full bg-brand-500/10" aria-hidden />
         <div className="pointer-events-none absolute -bottom-32 -left-16 size-96 rounded-full bg-brand-400/5" aria-hidden />
-        <div className="relative">
-          <Image src="/brand/pmc-logo-white.png" alt="Private Medical Clinic" width={172} height={46} unoptimized priority />
-        </div>
+        <div aria-hidden />
         <div className="relative">
           <h2 className="text-3xl font-semibold leading-tight tracking-tight">
             Every call, lead and booking
@@ -31,8 +29,8 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
 
       <main className="flex flex-1 items-center justify-center px-6 py-12">
         <div className="w-full max-w-sm">
-          <div className="mb-8 lg:hidden">
-            <Image src="/brand/pmc-logo.png" alt="Private Medical Clinic" width={172} height={46} unoptimized priority />
+          <div className="mb-10">
+            <Image src="/brand/pmc-logo-full.png" alt="Private Medical Clinic" width={1899} height={376} unoptimized priority className="h-auto w-[200px]" />
           </div>
           {children}
         </div>

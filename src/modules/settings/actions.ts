@@ -1,7 +1,7 @@
 "use server";
 
 import { eq, sql } from "drizzle-orm";
-import { refresh } from "next/cache";
+import { refresh, updateTag } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { appSettings, businessHours, retentionPolicies } from "@/db/schema";
@@ -10,7 +10,7 @@ import { getRequestMeta } from "@/lib/auth/session";
 import type { FormState } from "@/lib/form-state";
 import { writeAudit } from "@/modules/audit/service";
 import { SETTING_DEFINITIONS, type SettingKey } from "./definitions";
-import { getBusinessHours, getSettings } from "./service";
+import { SETTINGS_CACHE_TAG, getBusinessHours, getSettings } from "./service";
 
 const NOT_ALLOWED: FormState = { error: "You do not have permission to change these settings." };
 
@@ -80,6 +80,7 @@ export async function saveGeneralSettingsAction(_prev: FormState, formData: Form
       ...meta,
     });
   });
+  updateTag(SETTINGS_CACHE_TAG);
   refresh();
   return { ok: true, message: "General settings saved." };
 }
@@ -145,6 +146,7 @@ export async function saveSystemPreferencesAction(_prev: FormState, formData: Fo
       ...meta,
     });
   });
+  updateTag(SETTINGS_CACHE_TAG);
   refresh();
   return { ok: true, message: "System preferences saved." };
 }

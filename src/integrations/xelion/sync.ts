@@ -54,10 +54,13 @@ export type UpsertResult = {
   ignored: number;
   oldest: Date | null;
   newest: Date | null;
+  /** Start times of the oldest and newest call that was new to the CRM. */
+  newOldest: Date | null;
+  newNewest: Date | null;
   lastSkipReason?: string;
 };
 
-const emptyResult = (): UpsertResult => ({ received: 0, saved: 0, inserted: 0, updated: 0, skipped: 0, ignored: 0, oldest: null, newest: null });
+const emptyResult = (): UpsertResult => ({ received: 0, saved: 0, inserted: 0, updated: 0, skipped: 0, ignored: 0, oldest: null, newest: null, newOldest: null, newNewest: null });
 
 function addResult(total: UpsertResult, r: UpsertResult): void {
   total.received += r.received;
@@ -68,6 +71,8 @@ function addResult(total: UpsertResult, r: UpsertResult): void {
   total.ignored += r.ignored;
   if (r.oldest && (!total.oldest || r.oldest < total.oldest)) total.oldest = r.oldest;
   if (r.newest && (!total.newest || r.newest > total.newest)) total.newest = r.newest;
+  if (r.newOldest && (!total.newOldest || r.newOldest < total.newOldest)) total.newOldest = r.newOldest;
+  if (r.newNewest && (!total.newNewest || r.newNewest > total.newNewest)) total.newNewest = r.newNewest;
   total.lastSkipReason = r.lastSkipReason ?? total.lastSkipReason;
 }
 
@@ -128,9 +133,14 @@ export async function upsertCommunications(items: XelionCommunication[]): Promis
       },
     })
     // xmax = 0 means the row was newly inserted rather than updated (PostgreSQL).
-    .returning({ inserted: sql<boolean>`(xmax = 0)` });
+    .returning({ inserted: sql<boolean>`(xmax = 0)`, startedAt: calls.startedAt });
   result.saved = rows.length;
-  result.inserted = written.filter((w) => w.inserted).length;
+  const fresh = written.filter((w) => w.inserted);
+  result.inserted = fresh.length;
+  for (const w of fresh) {
+    if (!result.newOldest || w.startedAt < result.newOldest) result.newOldest = w.startedAt;
+    if (!result.newNewest || w.startedAt > result.newNewest) result.newNewest = w.startedAt;
+  }
   result.updated = result.saved - result.inserted;
   return result;
 }
@@ -248,8 +258,9 @@ export async function pollChanges(client: XelionClient): Promise<UpsertResult> {
     updated: total.updated,
     skipped: total.skipped,
     ignored: total.ignored,
-    oldestCallAt: total.oldest,
-    newestCallAt: total.newest,
+    // For a check, the dates shown are those of the calls that were new to the CRM.
+    oldestCallAt: total.inserted > 0 ? total.newOldest : total.oldest,
+    newestCallAt: total.inserted > 0 ? total.newNewest : total.newest,
     detail:
       total.saved === 0
         ? "No new or changed calls"

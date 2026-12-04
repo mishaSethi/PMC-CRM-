@@ -47,13 +47,10 @@ function patientSearch(q: string): SQL | undefined {
 export async function listPatients(f: PatientFilters) {
   const where = f.q ? patientSearch(f.q) : undefined;
   const db = getDb();
-  const bookingCount = db
-    .select({ patientSembleId: sembleBookings.patientSembleId, n: count().as("n"), last: max(sembleBookings.startsAt).as("last") })
-    .from(sembleBookings)
-    .where(eq(sembleBookings.deleted, false))
-    .groupBy(sembleBookings.patientSembleId)
-    .as("bc");
-  const [rows, [{ total }]] = await Promise.all([
+  // Read the page of patients first, then count bookings for just those
+  // patients. (Joining a per-patient summary of every booking made each page
+  // load scan the whole bookings table.)
+  const [patients, [{ total }]] = await Promise.all([
     db
       .select({
         sembleId: semblePatients.sembleId,
@@ -68,17 +65,28 @@ export async function listPatients(f: PatientFilters) {
         archived: semblePatients.archived,
         deceased: semblePatients.deceased,
         sembleCreatedAt: semblePatients.sembleCreatedAt,
-        bookings: sql<number>`coalesce(${bookingCount.n}, 0)`.mapWith(Number),
-        lastBooking: bookingCount.last,
       })
       .from(semblePatients)
-      .leftJoin(bookingCount, eq(bookingCount.patientSembleId, semblePatients.sembleId))
       .where(where)
       .orderBy(asc(semblePatients.lastName), asc(semblePatients.firstName), asc(semblePatients.sembleId))
       .limit(PAGE_SIZE)
       .offset((f.page - 1) * PAGE_SIZE),
     db.select({ total: count() }).from(semblePatients).where(where),
   ]);
+
+  const ids = patients.map((p) => p.sembleId);
+  const counts = ids.length
+    ? await db
+        .select({ patientSembleId: sembleBookings.patientSembleId, n: count(), last: max(sembleBookings.startsAt) })
+        .from(sembleBookings)
+        .where(and(inArray(sembleBookings.patientSembleId, ids), eq(sembleBookings.deleted, false)))
+        .groupBy(sembleBookings.patientSembleId)
+    : [];
+  const byPatient = new Map(counts.map((c) => [c.patientSembleId, c]));
+  const rows = patients.map((p) => {
+    const c = byPatient.get(p.sembleId);
+    return { ...p, bookings: c?.n ?? 0, lastBooking: c?.last ?? null };
+  });
   return { rows, total };
 }
 

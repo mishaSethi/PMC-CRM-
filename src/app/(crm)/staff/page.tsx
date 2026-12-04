@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { Contact, MapPin, Search, Settings } from "lucide-react";
+import { Contact, MapPin, Search } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -65,7 +65,7 @@ async function Directory({ searchParams }: { searchParams: PageProps<"/staff">["
 
   return (
     <div className="space-y-4">
-      {/* Search + manage */}
+      {/* Search */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <form action="/staff" className="flex w-full max-w-md items-center gap-2">
           {location && <input type="hidden" name="location" value={location} />}
@@ -84,12 +84,6 @@ async function Directory({ searchParams }: { searchParams: PageProps<"/staff">["
             Search
           </button>
         </form>
-        {can(user, "users.manage") && (
-          <Link href="/settings/users" className={clsx(buttonClass("secondary"), "inline-flex items-center gap-2")}>
-            <Settings className="size-4" aria-hidden />
-            Manage users
-          </Link>
-        )}
       </div>
 
       {/* Location filter */}

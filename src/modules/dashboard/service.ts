@@ -1,8 +1,12 @@
 import "server-only";
 
 import { sql, type SQL } from "drizzle-orm";
+import { cacheLife } from "next/cache";
 import { getDb } from "@/db/client";
 import type { CurrentUser } from "@/lib/auth/dal";
+
+/** Only the user id is needed to limit calls to what the user may see. */
+type UserRef = Pick<CurrentUser, "id">;
 import type { Scope } from "@/lib/rbac/permissions";
 import { scopeWhere } from "@/modules/calls/service";
 
@@ -30,13 +34,13 @@ function rangeStart(range: Range, tz: string): SQL {
   return sql`((date_trunc(${r.unit}, now() at time zone ${tz}) - ${back}::interval) at time zone ${tz})`;
 }
 
-function scopeSql(user: CurrentUser, scope: Scope): SQL {
+function scopeSql(user: UserRef, scope: Scope): SQL {
   return scopeWhere(user, scope) ?? sql`true`;
 }
 
 const int = (v: unknown) => Number(v ?? 0);
 
-export async function getSummary(user: CurrentUser, scope: Scope, range: Range, tz: string) {
+export async function getSummary(user: UserRef, scope: Scope, range: Range, tz: string) {
   const { rows } = await getDb().execute(sql`
     select
       count(*) as total,
@@ -68,7 +72,7 @@ export async function getSummary(user: CurrentUser, scope: Scope, range: Range, 
 export type ActivityPoint = { key: string; answered: number; missed: number; voicemail: number; outgoing: number };
 
 /** Incoming calls per bucket split by result, plus outgoing; empty buckets are included as zero. */
-export async function getActivity(user: CurrentUser, scope: Scope, range: Range, tz: string): Promise<ActivityPoint[]> {
+export async function getActivity(user: UserRef, scope: Scope, range: Range, tz: string): Promise<ActivityPoint[]> {
   const r = RANGES[range];
   const { rows } = await getDb().execute(sql`
     with b as (
@@ -103,7 +107,7 @@ export async function getActivity(user: CurrentUser, scope: Scope, range: Range,
   }));
 }
 
-export async function getByLocation(user: CurrentUser, scope: Scope, range: Range, tz: string) {
+export async function getByLocation(user: UserRef, scope: Scope, range: Range, tz: string) {
   const { rows } = await getDb().execute(sql`
     select phone_line_name as name,
            count(*) filter (where direction = 'inbound') as incoming,
@@ -115,7 +119,7 @@ export async function getByLocation(user: CurrentUser, scope: Scope, range: Rang
   return rows.map((row) => ({ name: String(row.name), incoming: int(row.incoming), missed: int(row.missed) }));
 }
 
-export async function getTopStaff(user: CurrentUser, scope: Scope, range: Range, tz: string) {
+export async function getTopStaff(user: UserRef, scope: Scope, range: Range, tz: string) {
   const { rows } = await getDb().execute(sql`
     select max(xelion_user_name) as name, xelion_user_ref as ref,
            count(*) filter (where direction = 'inbound' and outcome = 'answered') as answered,
@@ -132,7 +136,7 @@ export async function getTopStaff(user: CurrentUser, scope: Scope, range: Range,
   }));
 }
 
-export async function getRecentMissed(user: CurrentUser, scope: Scope) {
+export async function getRecentMissed(user: UserRef, scope: Scope) {
   const { rows } = await getDb().execute(sql`
     select id, started_at, from_number, phone_line_name
     from calls
@@ -145,4 +149,24 @@ export async function getRecentMissed(user: CurrentUser, scope: Scope) {
     fromNumber: row.from_number ? String(row.from_number) : null,
     line: row.phone_line_name ? String(row.phone_line_name) : null,
   }));
+}
+
+/**
+ * Everything the dashboard shows, cached briefly per user, access scope, range
+ * and time zone. These queries aggregate months of calls; new calls arrive only
+ * every couple of minutes (the Xelion poll interval), so figures at most two
+ * minutes old are as fresh as the data itself.
+ */
+export async function getDashboardFigures(userId: string, scope: Scope, range: Range, tz: string) {
+  "use cache";
+  cacheLife({ stale: 30, revalidate: 60, expire: 120 });
+  const user = { id: userId };
+  const [summary, activity, locations, staff, missed] = await Promise.all([
+    getSummary(user, scope, range, tz),
+    getActivity(user, scope, range, tz),
+    getByLocation(user, scope, range, tz),
+    getTopStaff(user, scope, range, tz),
+    getRecentMissed(user, scope),
+  ]);
+  return { summary, activity, locations, staff, missed };
 }

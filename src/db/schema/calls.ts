@@ -90,6 +90,12 @@ export const calls = pgTable(
     index("calls_assigned_user_idx").on(t.assignedUserId, t.startedAt.desc()),
     index("calls_outcome_idx").on(t.outcome, t.startedAt.desc()),
     index("calls_xelion_user_idx").on(t.xelionUserRef),
+    // Trigram indexes (pg_trgm) for the "contains" search on Leads / Missed Calls.
+    index("calls_from_number_trgm_idx").using("gin", t.fromNumber.op("gin_trgm_ops")),
+    index("calls_to_number_trgm_idx").using("gin", t.toNumber.op("gin_trgm_ops")),
+    index("calls_from_name_trgm_idx").using("gin", t.fromName.op("gin_trgm_ops")),
+    index("calls_to_name_trgm_idx").using("gin", t.toName.op("gin_trgm_ops")),
+    index("calls_xelion_user_name_trgm_idx").using("gin", t.xelionUserName.op("gin_trgm_ops")),
   ],
 );
 

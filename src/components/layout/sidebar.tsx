@@ -12,23 +12,26 @@ function isActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-// White, transparent version of the clinic logo (public/brand/pmc-logo-white.png,
-// generated from pmc-logo.png) so it sits directly on the dark sidebar.
+// The clinic logo exactly as supplied (public/brand/pmc-logo-full.png, 1899x376,
+// white background). On the dark sidebar it sits on a white card.
 function Logo({ compact = false }: { compact?: boolean }) {
   return (
     <Link
       href="/dashboard"
-      className="group block rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-400"
+      className={clsx(
+        "group block rounded-xl bg-white shadow-sm shadow-black/20 ring-1 ring-white/10 transition hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400",
+        compact ? "px-3 py-2" : "px-4 py-3.5",
+      )}
       aria-label="Private Medical Clinic CRM – go to dashboard"
     >
       <Image
-        src="/brand/pmc-logo-white.png"
+        src="/brand/pmc-logo-full.png"
         alt="Private Medical Clinic"
-        width={172}
-        height={46}
+        width={1899}
+        height={376}
         unoptimized
         priority
-        className={compact ? "h-8 w-auto" : "h-auto w-[172px]"}
+        className={compact ? "h-7 w-auto" : "mx-auto h-auto w-full max-w-[180px]"}
       />
     </Link>
   );
@@ -67,7 +70,7 @@ export function Sidebar() {
           mobileOpen ? "flex" : "hidden",
         )}
       >
-        <div className="hidden px-5 pb-6 pt-6 lg:block">
+        <div className="hidden px-4 pb-6 pt-5 lg:block">
           <Logo />
         </div>
 

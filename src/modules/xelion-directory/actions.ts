@@ -1,7 +1,7 @@
 "use server";
 
 import { and, eq } from "drizzle-orm";
-import { refresh } from "next/cache";
+import { refresh, updateTag } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { calls, users, userXelionAccounts } from "@/db/schema";
@@ -9,6 +9,7 @@ import { can, getCurrentUser } from "@/lib/auth/dal";
 import { getRequestMeta } from "@/lib/auth/session";
 import type { FormState } from "@/lib/form-state";
 import { writeAudit } from "@/modules/audit/service";
+import { DIRECTORY_CACHE_TAG } from "./service";
 
 const input = z.object({
   xelionUserRef: z.string().regex(/^\d{1,20}$/),
@@ -65,6 +66,7 @@ export async function linkXelionUserAction(_prev: FormState, formData: FormData)
       ...meta,
     });
   });
+  updateTag(DIRECTORY_CACHE_TAG);
   refresh();
   return { ok: true, message: userId ? "Linked." : "Link removed." };
 }

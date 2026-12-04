@@ -43,6 +43,16 @@ export const semblePatients = pgTable(
     index("semble_patients_last_name_idx").on(t.lastName, t.firstName),
     index("semble_patients_email_idx").on(t.email),
     index("semble_patients_dob_idx").on(t.dob),
+    // Trigram indexes (pg_trgm) for the "contains" patient search.
+    index("semble_patients_full_name_trgm_idx").using("gin", t.fullName.op("gin_trgm_ops")),
+    index("semble_patients_email_trgm_idx").using("gin", t.email.op("gin_trgm_ops")),
+    index("semble_patients_postcode_trgm_idx").using("gin", t.postcode.op("gin_trgm_ops")),
+    index("semble_patients_phone_search_trgm_idx").using("gin", t.phoneSearch.op("gin_trgm_ops")),
+    // Must match the "first last" expression in patientSearch() exactly.
+    index("semble_patients_first_last_trgm_idx").using(
+      "gin",
+      sql`(coalesce(${t.firstName}, '') || ' ' || coalesce(${t.lastName}, '')) gin_trgm_ops`,
+    ),
   ],
 );
 

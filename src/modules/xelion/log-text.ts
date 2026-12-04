@@ -54,15 +54,20 @@ export const full = (d: Date, tz: string) => fmt(d, tz, { day: "numeric", month:
 export const shortDate = (d: Date, tz: string) => fmt(d, tz, { day: "numeric", month: "short", year: "numeric" });
 export const dayKey = (d: Date, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 
+/** "under a second", "2 seconds", "2 min 5 s", "1 h 3 min". */
 export function duration(ms: number | null): string {
   if (ms === null) return "—";
-  if (ms < 1000) return `${ms} ms`;
-  const sec = ms / 1000;
-  if (sec < 60) return `${sec.toFixed(1)} seconds`;
+  if (ms < 1000) return "under a second";
+  const sec = Math.round(ms / 1000);
+  if (sec < 60) return `${sec} second${sec === 1 ? "" : "s"}`;
   const m = Math.floor(sec / 60);
-  if (m < 60) return `${m} min ${Math.round(sec - m * 60)} s`;
+  const s = sec - m * 60;
+  if (m < 60) return s ? `${m} min ${s} s` : `${m} min`;
   return `${Math.floor(m / 60)} h ${m % 60} min`;
 }
+
+/** Exact duration for the technical details. */
+const exact = (ms: number | null) => (ms === null ? "—" : `${ms.toLocaleString("en-GB")} ms (${duration(ms)})`);
 
 /** Turns a technical error message into something anyone can act on. */
 export function friendlyError(raw: string | null): string {
@@ -102,7 +107,7 @@ function techFor(r: LogRow, tz: string): [string, string][] {
   const t: [string, string][] = [
     ["Started", full(r.startedAt, tz)],
     ["Finished", r.finishedAt ? full(r.finishedAt, tz) : "—"],
-    ["Took", duration(r.durationMs)],
+    ["Took", exact(r.durationMs)],
   ];
   if (r.sincePreviousMs !== null) t.push(["Time since the previous one", duration(r.sincePreviousMs)]);
   if (r.windowFrom) t.push(["Asked Xelion for calls changed since", full(r.windowFrom, tz)]);
@@ -247,7 +252,28 @@ export function buildItems(rows: LogRow[], tz: string): Item[] {
     run = [];
   };
 
-  for (const r of rows) {
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i]!;
+    // "Sync is running" after every start adds nothing for the reader.
+    if (r.kind === "worker" && r.detail === "Running") continue;
+    // A stop followed within two minutes by a start is one restart (e.g. after an update).
+    if (r.kind === "worker" && r.detail?.startsWith("Worker started")) {
+      const prev = rows.slice(i + 1).find((x) => !(x.kind === "worker" && x.detail === "Running"));
+      if (prev?.kind === "worker" && prev.detail === "Worker stopped" && r.startedAt.getTime() - prev.startedAt.getTime() < 120_000) {
+        flush();
+        items.push({
+          key: String(r.id),
+          at: r.startedAt,
+          tone: "neutral",
+          icon: "Power",
+          title: "Sync service restarted",
+          note: "This happens after a CRM update or a server restart. No calls are lost – it picks up where it left off.",
+          tech: [["Stopped", full(prev.startedAt, tz)], ...techFor(r, tz)],
+        });
+        i = rows.indexOf(prev);
+        continue;
+      }
+    }
     const quiet = r.kind === "poll" && r.ok && r.inserted === 0;
     // Runs never cross midnight, so they sit under one day heading.
     if (quiet && (run.length === 0 || dayKey(run[0]!.startedAt, tz) === dayKey(r.startedAt, tz))) {

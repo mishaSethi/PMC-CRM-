@@ -1,14 +1,23 @@
 import "server-only";
 
 import { asc } from "drizzle-orm";
+import { cacheLife, cacheTag } from "next/cache";
 import { getDb } from "@/db/client";
 import { appSettings, businessHours, externalProcessors } from "@/db/schema";
 import { SETTING_DEFINITIONS, type SettingKey, type SettingValue } from "./definitions";
 
 export type SettingsValues = { [K in SettingKey]: SettingValue<K> };
 
+/** Cache tag for getSettings(); the settings actions expire it after every save. */
+export const SETTINGS_CACHE_TAG = "app-settings";
+
 /** All settings, with stored values validated and invalid or missing ones replaced by defaults. */
 export async function getSettings(): Promise<SettingsValues & { _updatedAt: Partial<Record<SettingKey, Date>> }> {
+  "use cache";
+  // Read on nearly every page but rarely changed: kept in memory and expired
+  // straight away by the settings actions (updateTag) whenever a value is saved.
+  cacheTag(SETTINGS_CACHE_TAG);
+  cacheLife("hours");
   const rows = await getDb().select().from(appSettings);
   const stored = new Map(rows.map((r) => [r.key, r]));
   const out: Record<string, unknown> = {};

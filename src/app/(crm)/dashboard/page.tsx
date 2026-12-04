@@ -22,7 +22,7 @@ import { requireUser } from "@/lib/auth/dal";
 import { getEnv } from "@/lib/env";
 import { formatDateTime } from "@/lib/format";
 import { callsScope } from "@/modules/calls/service";
-import { getActivity, getByLocation, getRecentMissed, getSummary, getTopStaff, parseRange, RANGES, type Range } from "@/modules/dashboard/service";
+import { getDashboardFigures, parseRange, RANGES, type Range } from "@/modules/dashboard/service";
 import { getSettings } from "@/modules/settings/service";
 import { getSetupStatus } from "@/modules/system/setup-status";
 
@@ -242,8 +242,7 @@ const pct = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / 
 /** Every figure below comes from the calls imported from Xelion, limited to what the user may see. */
 async function LiveFigures({ searchParams }: { searchParams: PageProps<"/dashboard">["searchParams"] }) {
   await connection();
-  const [user, sp] = await Promise.all([requireUser(), searchParams]);
-  const settings = await getSettings();
+  const [user, sp, settings] = await Promise.all([requireUser(), searchParams, getSettings()]);
   const scope = callsScope(user);
   if (!scope) {
     return (
@@ -255,13 +254,7 @@ async function LiveFigures({ searchParams }: { searchParams: PageProps<"/dashboa
   const tz = settings["general.timezone"];
   const range: Range = parseRange(sp.range);
   const r = RANGES[range];
-  const [summary, activity, locations, staff, missed] = await Promise.all([
-    getSummary(user, scope, range, tz),
-    getActivity(user, scope, range, tz),
-    getByLocation(user, scope, range, tz),
-    getTopStaff(user, scope, range, tz),
-    getRecentMissed(user, scope),
-  ]);
+  const { summary, activity, locations, staff, missed } = await getDashboardFigures(user.id, scope, range, tz);
   const values: Record<SummaryKey, number> = { total: summary.total, answered: summary.answered, missed: summary.missed };
   const notes: Record<SummaryKey, string> = {
     total: `${fmt(summary.incoming)} in · ${fmt(summary.outgoing)} out`,
