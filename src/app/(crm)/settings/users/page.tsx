@@ -4,6 +4,7 @@ import { Suspense, type ReactNode } from "react";
 import { AccessDenied, PanelSkeleton, SettingsPanel } from "@/components/settings/panel";
 import { can, requireUser } from "@/lib/auth/dal";
 import { formatDateTime } from "@/lib/format";
+import { ukNumber } from "@/lib/phone";
 import { getSettings } from "@/modules/settings/service";
 import { listClinicNumbers, listCrmUsers, listPhoneLines, listXelionUsers } from "@/modules/xelion-directory/service";
 import { LinkXelionUserForm } from "./link-form";
@@ -19,13 +20,6 @@ export default function UserManagementPage() {
 }
 
 const num = (v: number) => v.toLocaleString("en-GB");
-
-function ukNumber(n: string): string {
-  const uk = /^\+44(\d{10})$/.exec(n);
-  if (!uk) return n;
-  const d = `0${uk[1]}`;
-  return d.startsWith("02") ? `${d.slice(0, 3)} ${d.slice(3, 7)} ${d.slice(7)}` : `${d.slice(0, 5)} ${d.slice(5)}`;
-}
 
 function Table({ head, children }: { head: string[]; children: ReactNode }) {
   return (
@@ -71,7 +65,7 @@ async function Directory() {
           {xelionUsers.map((u) => (
             <tr key={u.ref} className="align-top">
               <td className="px-6 py-3">
-                <Link href={`/leads?period=all&q=${encodeURIComponent(u.name ?? "")}`} className="font-medium text-slate-900 hover:text-teal-700">
+                <Link href={`/leads?period=all&q=${encodeURIComponent(u.name ?? "")}`} className="font-medium text-slate-900 hover:text-brand-700">
                   {u.name ?? <span className="text-slate-500">(no name in Xelion)</span>}
                 </Link>
               </td>
@@ -98,7 +92,7 @@ async function Directory() {
           {lines.map((l) => (
             <tr key={l.name}>
               <td className="px-6 py-3">
-                <Link href={`/leads?period=all&line=${encodeURIComponent(l.name ?? "")}`} className="font-medium text-slate-900 hover:text-teal-700">
+                <Link href={`/leads?period=all&line=${encodeURIComponent(l.name ?? "")}`} className="font-medium text-slate-900 hover:text-brand-700">
                   {l.name}
                 </Link>
               </td>
@@ -122,7 +116,7 @@ async function Directory() {
           {numbers.map((c) => (
             <tr key={c.number}>
               <td className="px-6 py-3">
-                <Link href={`/leads?period=all&q=${encodeURIComponent(c.number)}`} className="font-medium tabular-nums text-slate-900 hover:text-teal-700" title={c.number}>
+                <Link href={`/leads?period=all&q=${encodeURIComponent(c.number)}`} className="font-medium tabular-nums text-slate-900 hover:text-brand-700" title={c.number}>
                   {ukNumber(c.number)}
                 </Link>
               </td>

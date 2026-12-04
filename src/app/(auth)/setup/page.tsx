@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: "First-time setup" };
 export default function SetupPage() {
   return (
     <>
-      <p className="text-xs font-semibold uppercase tracking-wider text-teal-700">First-time setup</p>
+      <p className="text-xs font-semibold uppercase tracking-wider text-brand-700">First-time setup</p>
       <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">Create the Super Admin account</h1>
       <p className="mt-1.5 text-sm text-slate-600">
         This page works only once, while the CRM has no accounts. Further users are added from User Management.

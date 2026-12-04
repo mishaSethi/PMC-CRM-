@@ -253,7 +253,7 @@ export async function pollChanges(client: XelionClient): Promise<UpsertResult> {
     detail:
       total.saved === 0
         ? "No new or changed calls"
-        : `${total.inserted} new, ${total.updated} updated${total.skipped ? `, ${total.skipped} skipped (${total.lastSkipReason ?? "unreadable"})` : ""}`,
+        : `${total.inserted} new, ${total.updated} refreshed (already in CRM)${total.skipped ? `, ${total.skipped} skipped (${total.lastSkipReason ?? "unreadable"})` : ""}`,
   });
   return total;
 }

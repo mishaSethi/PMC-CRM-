@@ -29,7 +29,7 @@ export function ModulePlaceholder({ title, description, planned, dependsOn }: Pr
           <ul className="mt-5 space-y-3.5">
             {planned.map((p) => (
               <li key={p} className="flex gap-3 text-sm text-slate-700">
-                <CircleCheck className="mt-0.5 size-4.5 shrink-0 text-teal-600" aria-hidden />
+                <CircleCheck className="mt-0.5 size-4.5 shrink-0 text-brand-600" aria-hidden />
                 <span>{p}</span>
               </li>
             ))}
@@ -49,7 +49,7 @@ export function ModulePlaceholder({ title, description, planned, dependsOn }: Pr
             </div>
             <ol className="mt-5 space-y-2.5 text-sm">
               <li className="flex items-center gap-2.5 text-slate-700">
-                <span className="size-2 rounded-full bg-teal-500" aria-hidden /> Foundation – in progress
+                <span className="size-2 rounded-full bg-brand-500" aria-hidden /> Foundation – in progress
               </li>
               <li className="flex items-center gap-2.5 text-slate-500">
                 <span className="size-2 rounded-full bg-slate-300" aria-hidden /> Module screens

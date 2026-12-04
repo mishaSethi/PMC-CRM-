@@ -1,292 +1,188 @@
 import clsx from "clsx";
+import { CircleCheck, CircleDot, CirclePause, History, KeyRound, type LucideIcon, Plug, Power, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { SettingsPanel } from "@/components/settings/panel";
 import { buttonClass } from "@/components/ui/styles";
+import { buildItems, dayHeading, dayKey, friendlyError, hm, type IconKey, type Item, num, plural, type Tone } from "@/modules/xelion/log-text";
 import { listSyncLog, LOG_KINDS, LOG_PAGE_SIZE, type LogKindFilter, type XelionDashboard } from "@/modules/xelion/service";
 import { Countdown } from "./countdown";
 
-const KIND_LABEL: Record<string, string> = {
-  poll: "Check for new calls",
-  history: "History import",
-  connection_test: "Connection test",
-  login: "Sign-in",
-  renew: "Session renewal",
-  error: "Error",
-  worker: "Worker",
+/** The Xelion sync log screen. The wording comes from @/modules/xelion/log-text. */
+
+const ICONS: Record<IconKey, LucideIcon> = { CircleCheck, CircleDot, CirclePause, History, KeyRound, Plug, Power, TriangleAlert };
+
+const TONE: Record<Tone, string> = {
+  good: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+  quiet: "bg-slate-50 text-slate-400 ring-slate-200",
+  bad: "bg-rose-50 text-rose-700 ring-rose-200",
+  info: "bg-sky-50 text-sky-700 ring-sky-200",
+  neutral: "bg-slate-50 text-slate-600 ring-slate-200",
 };
 
-const num = (n: number) => n.toLocaleString("en-GB");
-
-/** "4 Dec 2026, 11:21:38" in the clinic's time zone. */
-function time(d: Date | null, timeZone: string): string {
-  if (!d) return "—";
-  return new Intl.DateTimeFormat("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-    timeZone,
-  }).format(d);
-}
-
-/** "11:21:38" in the clinic's time zone. */
-function clock(d: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZone }).format(d);
-}
-
-function duration(ms: number | null): string {
-  if (ms === null) return "—";
-  if (ms < 1000) return `${ms} ms`;
-  const sec = ms / 1000;
-  if (sec < 60) return `${sec.toFixed(1)} s`;
-  const m = Math.floor(sec / 60);
-  if (m < 60) return `${m} min ${Math.round(sec - m * 60)} s`;
-  return `${Math.floor(m / 60)} h ${m % 60} min`;
-}
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
+function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
-      <dt className="text-sm text-slate-600">{label}</dt>
-      <dd className="text-right text-sm text-slate-900">{children}</dd>
+    <div className="rounded-xl border border-slate-200 p-4">
+      <p className="text-xs font-medium text-slate-500">{label}</p>
+      <div className="mt-1 text-base font-semibold text-slate-900">{children}</div>
     </div>
   );
 }
 
-function OkBadge({ ok }: { ok: boolean }) {
-  return (
-    <span
-      className={clsx(
-        "rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset",
-        ok ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : "bg-rose-50 text-rose-700 ring-rose-200",
-      )}
-    >
-      {ok ? "OK" : "Failed"}
-    </span>
-  );
-}
-
-/** Sync timing (last check, next check) and the full log of what the sync did. */
-export async function XelionSyncLog({
-  dashboard,
-  kind,
-  failedOnly,
-  page,
-  timeZone,
-}: {
-  dashboard: XelionDashboard;
-  kind: LogKindFilter;
-  failedOnly: boolean;
-  page: number;
-  timeZone: string;
-}) {
+export async function XelionSyncLog({ dashboard, kind, page, timeZone: tz }: { dashboard: XelionDashboard; kind: LogKindFilter; page: number; timeZone: string }) {
   const { state, config, workerAlive } = dashboard;
-  const { rows, total, last24h, lastPoll } = await listSyncLog({ kind, failedOnly, page });
+  const { rows, total, last24h, lastPoll } = await listSyncLog({ kind, page });
   const pages = Math.max(1, Math.ceil(total / LOG_PAGE_SIZE));
-  const href = (k: LogKindFilter, f: boolean, p = 1) =>
-    `/settings/xelion?${new URLSearchParams({ ...(k !== "all" ? { log: k } : {}), ...(f ? { failed: "1" } : {}), ...(p > 1 ? { logPage: String(p) } : {}) })}#sync-log`;
-  const pollMinutes = config.pollSeconds % 60 === 0 ? `${config.pollSeconds / 60} minute${config.pollSeconds === 60 ? "" : "s"}` : `${config.pollSeconds} seconds`;
+  const href = (k: LogKindFilter, p = 1) => `/settings/xelion?${new URLSearchParams({ ...(k !== "all" ? { log: k } : {}), ...(p > 1 ? { logPage: String(p) } : {}) })}#sync-log`;
+  const every = config.pollSeconds % 60 === 0 ? (config.pollSeconds === 60 ? "minute" : `${config.pollSeconds / 60} minutes`) : `${config.pollSeconds} seconds`;
+
+  // One headline anyone can read.
+  const headline: { tone: "good" | "warn" | "bad"; text: string } = !workerAlive
+    ? { tone: "bad", text: "The sync service is not running, so new calls are not coming in. Ask an administrator to start the worker." }
+    : state.paused
+      ? { tone: "warn", text: "Sync is paused, so new calls are not coming in. Resume it under Actions below." }
+      : state.consecutiveErrors > 0
+        ? { tone: "bad", text: `The last attempt failed: ${friendlyError(state.lastError)} It keeps trying by itself.` }
+        : { tone: "good", text: `Everything is working. New calls appear in the CRM within about ${every}.` };
+
+  const items = buildItems(rows, tz);
+  const days: { key: string; items: Item[] }[] = [];
+  for (const it of items) {
+    const k = dayKey(it.at, tz);
+    if (days.at(-1)?.key !== k) days.push({ key: k, items: [] });
+    days.at(-1)!.items.push(it);
+  }
 
   return (
-    <>
-      <SettingsPanel title="Sync schedule" description={`The worker checks Xelion for new and changed calls every ${pollMinutes}. Times are in the clinic's time zone (${timeZone}).`}>
-        <div className="grid gap-6 lg:grid-cols-2">
-          <dl className="divide-y divide-slate-100">
-            <Row label="Worker">
-              {workerAlive ? (state.workerStatus ?? "Running") : <span className="text-rose-700">Not running</span>}
-              {state.workerHeartbeatAt && (
-                <span className="block text-xs text-slate-500">
-                  last seen {time(state.workerHeartbeatAt, timeZone)} (<Countdown at={state.workerHeartbeatAt.toISOString()} mode="since" />)
-                </span>
-              )}
-            </Row>
-            <Row label="Last check started">
-              {lastPoll ? (
-                <>
-                  {time(lastPoll.startedAt, timeZone)}
-                  <span className="block text-xs text-slate-500">
-                    <Countdown at={lastPoll.startedAt.toISOString()} mode="since" />
-                  </span>
-                </>
-              ) : (
-                "—"
-              )}
-            </Row>
-            <Row label="Last check finished">
-              {lastPoll?.finishedAt ? `${time(lastPoll.finishedAt, timeZone)} (took ${duration(lastPoll.durationMs)})` : "—"}
-            </Row>
-            <Row label="Last check result">
-              {lastPoll ? (
-                <span className="inline-flex items-center gap-2">
-                  <OkBadge ok={lastPoll.ok} />
-                  {lastPoll.ok ? `${num(lastPoll.inserted)} new, ${num(lastPoll.updated)} updated` : (lastPoll.detail ?? "")}
-                </span>
-              ) : (
-                "—"
-              )}
-            </Row>
-            <Row label="Next check">
-              {state.paused ? (
-                "Paused"
-              ) : state.nextPollAt && workerAlive ? (
-                <>
-                  {time(state.nextPollAt, timeZone)}
-                  <span className="block text-xs font-medium text-teal-700">
-                    <Countdown at={state.nextPollAt.toISOString()} mode="until" />
-                  </span>
-                </>
-              ) : workerAlive ? (
-                "As soon as the worker is ready"
-              ) : (
-                "When the worker is running"
-              )}
-            </Row>
-          </dl>
+    <SettingsPanel title="Sync log" description={`What the Xelion sync has been doing, newest first. Times are UK clinic time (${tz}). The page updates itself every 15 seconds.`}>
+      <div id="sync-log" className="scroll-mt-6 space-y-6">
+        <p
+          className={clsx(
+            "flex items-start gap-2.5 rounded-xl px-4 py-3 text-sm font-medium ring-1 ring-inset",
+            headline.tone === "good" && "bg-emerald-50 text-emerald-900 ring-emerald-200",
+            headline.tone === "warn" && "bg-amber-50 text-amber-900 ring-amber-200",
+            headline.tone === "bad" && "bg-rose-50 text-rose-900 ring-rose-200",
+          )}
+          role="status"
+        >
+          {headline.tone === "good" ? <CircleCheck className="mt-0.5 size-4 shrink-0" aria-hidden /> : <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />}
+          {headline.text}
+        </p>
 
-          <div>
-            <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Last 24 hours</p>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              {(
-                [
-                  ["Checks for new calls", num(last24h.polls), false],
-                  ["New calls saved", num(last24h.inserted), false],
-                  ["Calls updated", num(last24h.updated), false],
-                  ["Errors", num(last24h.errors), last24h.errors > 0],
-                  ["Average check time", duration(last24h.avgPollMs), false],
-                  ["Check interval", pollMinutes, false],
-                ] as const
-              ).map(([label, value, bad]) => (
-                <div key={label} className="rounded-xl border border-slate-200 p-3">
-                  <p className="text-xs font-medium text-slate-500">{label}</p>
-                  <p className={clsx("mt-1 text-lg font-semibold tabular-nums", bad ? "text-rose-700" : "text-slate-900")}>{value}</p>
-                </div>
-              ))}
-            </div>
-          </div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Fact label="Last checked for new calls">
+            {lastPoll ? (
+              <>
+                {hm(lastPoll.startedAt, tz)}{" "}
+                <span className="text-sm font-normal text-slate-500">
+                  (<Countdown at={lastPoll.startedAt.toISOString()} mode="since" />)
+                </span>
+              </>
+            ) : (
+              "Not yet"
+            )}
+          </Fact>
+          <Fact label="Next check">
+            {state.paused ? (
+              "Paused"
+            ) : state.nextPollAt && workerAlive ? (
+              <>
+                {hm(state.nextPollAt, tz)}{" "}
+                <span className="text-sm font-normal text-teal-700">
+                  (<Countdown at={state.nextPollAt.toISOString()} mode="until" />)
+                </span>
+              </>
+            ) : (
+              "When the sync service is running"
+            )}
+          </Fact>
+          <Fact label="In the last 24 hours">
+            {plural(last24h.inserted, "new call")}
+            <span className="block text-sm font-normal text-slate-500">
+              from {plural(last24h.polls, "check")} ·{" "}
+              <span className={last24h.errors > 0 ? "font-medium text-rose-700" : undefined}>{plural(last24h.errors, "problem")}</span>
+            </span>
+          </Fact>
         </div>
-      </SettingsPanel>
 
-      <SettingsPanel
-        title="Sync log"
-        description="Everything the Xelion sync did, newest first: each check for new calls, history page, sign-in, connection test, error and worker change. Kept for 90 days. This page refreshes itself every 15 seconds."
-      >
-        <div id="sync-log" className="scroll-mt-6 space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            {(Object.keys(LOG_KINDS) as LogKindFilter[]).map((k) => (
-              <Link
-                key={k}
-                href={href(k, failedOnly)}
-                className={clsx(
-                  "rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset",
-                  k === kind ? "bg-teal-600 text-white ring-teal-600" : "bg-white text-slate-700 ring-slate-200 hover:bg-slate-50",
-                )}
-              >
-                {LOG_KINDS[k]}
-              </Link>
-            ))}
+        <nav className="flex flex-wrap gap-2" aria-label="Show">
+          {(Object.keys(LOG_KINDS) as LogKindFilter[]).map((k) => (
             <Link
-              href={href(kind, !failedOnly)}
+              key={k}
+              href={href(k)}
+              aria-current={k === kind ? "true" : undefined}
               className={clsx(
-                "ml-auto rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset",
-                failedOnly ? "bg-rose-600 text-white ring-rose-600" : "bg-white text-slate-700 ring-slate-200 hover:bg-slate-50",
+                "rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset",
+                k === kind ? "bg-teal-600 text-white ring-teal-600" : "bg-white text-slate-700 ring-slate-200 hover:bg-slate-50",
               )}
             >
-              {failedOnly ? "Showing failed only" : "Failed only"}
+              {LOG_KINDS[k]}
             </Link>
+          ))}
+        </nav>
+
+        {days.length === 0 ? (
+          <p className="py-8 text-center text-sm text-slate-500">
+            {kind === "problems" ? "No problems recorded." : "Nothing recorded yet. Entries appear as soon as the sync service runs."}
+          </p>
+        ) : (
+          days.map((day) => (
+            <section key={day.key} aria-label={dayHeading(day.key, tz)}>
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{dayHeading(day.key, tz)}</h3>
+              <ol className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                {day.items.map((it) => {
+                  const Icon = ICONS[it.icon];
+                  return (
+                    <li key={it.key} className={clsx("flex gap-3 px-4 py-3", it.tone === "bad" && "bg-rose-50/50")}>
+                      <span className="w-24 shrink-0 pt-0.5 text-sm tabular-nums text-slate-500">
+                        {it.from ? `${hm(it.from, tz)}–${hm(it.at, tz)}` : hm(it.at, tz)}
+                      </span>
+                      <span className={clsx("flex size-6 shrink-0 items-center justify-center rounded-full ring-1 ring-inset", TONE[it.tone])}>
+                        <Icon className="size-3.5" aria-hidden />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className={clsx("text-sm", it.tone === "quiet" ? "text-slate-600" : "font-medium text-slate-900", it.tone === "bad" && "text-rose-800")}>{it.title}</p>
+                        {it.note && <p className="mt-0.5 text-sm text-slate-600">{it.note}</p>}
+                        <details className="mt-1 text-xs">
+                          <summary className="cursor-pointer select-none text-slate-400 hover:text-teal-700">Technical details</summary>
+                          <dl className="mt-2 grid gap-x-6 gap-y-1 rounded-lg bg-slate-50 p-3 sm:grid-cols-[max-content_1fr]">
+                            {it.tech.map(([label, value]) => (
+                              <div key={label} className="contents">
+                                <dt className="text-slate-500">{label}</dt>
+                                <dd className="break-words tabular-nums text-slate-800">{value}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        </details>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
+          ))
+        )}
+
+        {total > LOG_PAGE_SIZE && (
+          <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
+            <span>
+              Page {num(page)} of {num(pages)}
+            </span>
+            <div className="flex gap-2">
+              {page > 1 && (
+                <Link href={href(kind, page - 1)} className={buttonClass("secondary")}>
+                  Newer
+                </Link>
+              )}
+              {page < pages && (
+                <Link href={href(kind, page + 1)} className={buttonClass("secondary")}>
+                  Older
+                </Link>
+              )}
+            </div>
           </div>
-
-          {rows.length === 0 ? (
-            <p className="py-8 text-center text-sm text-slate-500">No log entries yet. They appear as soon as the worker runs its next check.</p>
-          ) : (
-            <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <table className="min-w-full divide-y divide-slate-200 text-sm">
-                <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  <tr>
-                    <th className="px-3 py-2.5">Started</th>
-                    <th className="px-3 py-2.5">Finished</th>
-                    <th className="px-3 py-2.5">Took</th>
-                    <th className="px-3 py-2.5" title="Time since the previous entry of the same type">Since previous</th>
-                    <th className="px-3 py-2.5">What</th>
-                    <th className="px-3 py-2.5">Result</th>
-                    <th className="px-3 py-2.5" title="Calls changed in Xelion since this time were requested">Checked from</th>
-                    <th className="px-3 py-2.5 text-right">Pages</th>
-                    <th className="px-3 py-2.5 text-right" title="Items Xelion returned">Received</th>
-                    <th className="px-3 py-2.5 text-right">New</th>
-                    <th className="px-3 py-2.5 text-right">Updated</th>
-                    <th className="px-3 py-2.5 text-right">Skipped</th>
-                    <th className="px-3 py-2.5">Calls dated</th>
-                    <th className="px-3 py-2.5">Details</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {rows.map((r) => {
-                    const counts = r.kind === "poll" || r.kind === "history";
-                    return (
-                      <tr key={r.id} className={clsx("align-top", !r.ok && "bg-rose-50/60")}>
-                        <td className="whitespace-nowrap px-3 py-2 tabular-nums text-slate-700">{time(r.startedAt, timeZone)}</td>
-                        <td className="whitespace-nowrap px-3 py-2 tabular-nums text-slate-700">{r.finishedAt ? clock(r.finishedAt, timeZone) : "—"}</td>
-                        <td className="whitespace-nowrap px-3 py-2 tabular-nums text-slate-700">{duration(r.durationMs)}</td>
-                        <td className="whitespace-nowrap px-3 py-2 tabular-nums text-slate-500">{duration(r.sincePreviousMs)}</td>
-                        <td className="whitespace-nowrap px-3 py-2 text-slate-900">{KIND_LABEL[r.kind] ?? r.kind}</td>
-                        <td className="px-3 py-2">
-                          <OkBadge ok={r.ok} />
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2 tabular-nums text-slate-700">{r.windowFrom ? time(r.windowFrom, timeZone) : "—"}</td>
-                        <td className="px-3 py-2 text-right tabular-nums text-slate-700">{counts ? num(r.pages) : "—"}</td>
-                        <td className="px-3 py-2 text-right tabular-nums text-slate-700">{counts ? num(r.received) : "—"}</td>
-                        <td className={clsx("px-3 py-2 text-right tabular-nums", r.inserted > 0 ? "font-semibold text-slate-900" : "text-slate-700")}>
-                          {counts ? num(r.inserted) : "—"}
-                        </td>
-                        <td className="px-3 py-2 text-right tabular-nums text-slate-700">{counts ? num(r.updated) : "—"}</td>
-                        <td className={clsx("px-3 py-2 text-right tabular-nums", r.skipped > 0 ? "text-amber-700" : "text-slate-700")}>{counts ? num(r.skipped) : "—"}</td>
-                        <td className="whitespace-nowrap px-3 py-2 tabular-nums text-xs text-slate-600">
-                          {r.oldestCallAt && r.newestCallAt ? (
-                            r.oldestCallAt.getTime() === r.newestCallAt.getTime() ? (
-                              time(r.newestCallAt, timeZone)
-                            ) : (
-                              <>
-                                {time(r.oldestCallAt, timeZone)}
-                                <br />→ {time(r.newestCallAt, timeZone)}
-                              </>
-                            )
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                        <td className="min-w-72 px-3 py-2 text-slate-600">{r.detail ?? ""}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {total > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
-              <span>
-                {num((page - 1) * LOG_PAGE_SIZE + 1)}–{num(Math.min(page * LOG_PAGE_SIZE, total))} of {num(total)} entries
-              </span>
-              <div className="flex gap-2">
-                {page > 1 && (
-                  <Link href={href(kind, failedOnly, page - 1)} className={buttonClass("secondary")}>
-                    Newer
-                  </Link>
-                )}
-                {page < pages && (
-                  <Link href={href(kind, failedOnly, page + 1)} className={buttonClass("secondary")}>
-                    Older
-                  </Link>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      </SettingsPanel>
-    </>
+        )}
+      </div>
+    </SettingsPanel>
   );
 }

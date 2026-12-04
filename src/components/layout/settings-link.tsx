@@ -15,8 +15,8 @@ export function SettingsLink() {
       title="Settings"
       aria-current={active ? "page" : undefined}
       className={clsx(
-        "group flex size-9 items-center justify-center rounded-lg transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600",
-        active ? "bg-teal-50 text-teal-700" : "text-slate-500 hover:bg-slate-100 hover:text-slate-900",
+        "group flex size-9 items-center justify-center rounded-lg transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600",
+        active ? "bg-brand-50 text-brand-700" : "text-slate-500 hover:bg-slate-100 hover:text-slate-900",
       )}
     >
       <Settings className="size-5 transition-transform duration-300 group-hover:rotate-45" aria-hidden />

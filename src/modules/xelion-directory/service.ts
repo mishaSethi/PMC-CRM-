@@ -83,3 +83,34 @@ export async function listCrmUsers() {
     .where(eq(users.isActive, true))
     .orderBy(asc(users.name));
 }
+
+/**
+ * Staff directory: each Xelion user with the locations (lines) and clinic
+ * numbers their calls went through, plus the CRM account they are linked to.
+ * Clinic number = the number dialled on calls they answered, or the caller ID
+ * shown on calls they made.
+ */
+export async function listStaffDirectory() {
+  const clinicNumber = sql`case when ${calls.direction} = 'inbound' then ${calls.toNumber} else ${calls.fromNumber} end`;
+  const rows = await getDb()
+    .select({
+      ref: calls.xelionUserRef,
+      name: sql<string | null>`max(${calls.xelionUserName})`,
+      lines: names(calls.phoneLineName),
+      numbers: names(clinicNumber),
+      answered: n(sql`${calls.direction} = 'inbound' and ${calls.outcome} = 'answered'`),
+      outgoing: n(sql`${calls.direction} = 'outbound'`),
+      lastCallAt: sql<Date>`max(${calls.startedAt})`.mapWith(calls.startedAt),
+      crmUserName: sql<string | null>`max(${users.name})`,
+      crmUserEmail: sql<string | null>`max(${users.email})`,
+    })
+    .from(calls)
+    .leftJoin(userXelionAccounts, eq(userXelionAccounts.xelionUserRef, calls.xelionUserRef))
+    .leftJoin(users, eq(users.id, userXelionAccounts.userId))
+    .where(sql`${calls.xelionUserRef} is not null`)
+    .groupBy(calls.xelionUserRef)
+    .orderBy(sql`max(${calls.xelionUserName}) asc nulls last`);
+  return rows.map((r) => ({ ...r, ref: r.ref! }));
+}
+
+export type StaffMember = Awaited<ReturnType<typeof listStaffDirectory>>[number];

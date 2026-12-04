@@ -12,7 +12,7 @@ export function PageHeader({
   return (
     <header className="mb-8 flex items-start gap-4">
       {Icon && (
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 ring-1 ring-inset ring-teal-100">
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-100">
           <Icon className="size-5" aria-hidden />
         </span>
       )}

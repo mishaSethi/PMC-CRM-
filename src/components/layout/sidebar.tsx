@@ -18,7 +18,7 @@ function Logo({ compact = false }: { compact?: boolean }) {
   return (
     <Link
       href="/dashboard"
-      className="group block rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-400"
+      className="group block rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-400"
       aria-label="Private Medical Clinic CRM – go to dashboard"
     >
       <Image
@@ -91,7 +91,7 @@ export function Sidebar() {
                           className={clsx(
                             "group flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
                             active
-                              ? "bg-teal-500/15 text-teal-300 ring-1 ring-inset ring-teal-400/20"
+                              ? "bg-brand-500/15 text-brand-300 ring-1 ring-inset ring-brand-400/20"
                               : "text-slate-300 hover:bg-slate-800 hover:text-white",
                           )}
                           aria-current={active ? "page" : undefined}
@@ -99,7 +99,7 @@ export function Sidebar() {
                           <Icon
                             className={clsx(
                               "size-4 shrink-0",
-                              active ? "text-teal-300" : "text-slate-400 group-hover:text-white",
+                              active ? "text-brand-300" : "text-slate-400 group-hover:text-white",
                             )}
                             aria-hidden
                           />
@@ -126,7 +126,7 @@ export function Sidebar() {
                         <Icon
                           className={clsx(
                             "size-4 shrink-0",
-                            active ? "text-teal-300" : "text-slate-400 group-hover:text-white",
+                            active ? "text-brand-300" : "text-slate-400 group-hover:text-white",
                           )}
                           aria-hidden
                         />
@@ -152,7 +152,7 @@ export function Sidebar() {
                                   className={clsx(
                                     "block rounded-lg px-3 py-1.5 text-sm transition-colors",
                                     childActive
-                                      ? "bg-teal-500/15 font-medium text-teal-300"
+                                      ? "bg-brand-500/15 font-medium text-brand-300"
                                       : "text-slate-400 hover:bg-slate-800 hover:text-white",
                                   )}
                                   aria-current={childActive ? "page" : undefined}

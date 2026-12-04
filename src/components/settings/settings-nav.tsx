@@ -37,7 +37,7 @@ export function SettingsNav({ allowed }: { allowed: string[] }) {
                     <span
                       className={clsx(
                         "flex size-8 shrink-0 items-center justify-center rounded-lg transition",
-                        active ? "bg-teal-50 text-teal-700" : "bg-slate-100 text-slate-500 group-hover:text-slate-700",
+                        active ? "bg-brand-50 text-brand-700" : "bg-slate-100 text-slate-500 group-hover:text-slate-700",
                       )}
                     >
                       <Icon className="size-4" aria-hidden />

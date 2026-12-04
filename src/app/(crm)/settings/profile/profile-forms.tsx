@@ -137,7 +137,7 @@ function DetailsPanel({ user, canEditEmail }: { user: UserView; canEditEmail: bo
             <p className="mt-1.5 flex flex-wrap gap-1.5">
               {user.roleNames.length > 0 ? (
                 user.roleNames.map((r) => (
-                  <span key={r} className="rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-medium text-teal-700 ring-1 ring-inset ring-teal-200">
+                  <span key={r} className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-medium text-brand-700 ring-1 ring-inset ring-brand-200">
                     {r}
                   </span>
                 ))

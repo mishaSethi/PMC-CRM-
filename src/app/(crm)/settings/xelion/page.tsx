@@ -53,7 +53,7 @@ function Stat({ label, value, href }: { label: string; value: number; href?: str
     </>
   );
   return href ? (
-    <Link href={href} className="rounded-xl border border-slate-200 p-4 transition hover:border-teal-300 hover:bg-teal-50/40">
+    <Link href={href} className="rounded-xl border border-slate-200 p-4 transition hover:border-brand-300 hover:bg-brand-50/40">
       {body}
     </Link>
   ) : (
@@ -99,13 +99,18 @@ async function XelionSection({ searchParams }: { searchParams: PageProps<"/setti
           <Row label="Sign-in method">
             {AUTH_LABEL[config.authMode]}
             {config.authMode === "password" && config.tokenFallback && <span className="text-slate-500"> (token as fallback)</span>}
+            {connected && state.lastLoginError && (
+              <span className="block text-xs text-slate-500" title={state.lastLoginError}>
+                Password rejected by Xelion – currently connected with the session token
+              </span>
+            )}
           </Row>
           <Row label="Last successful connection">{at(state.lastConnectionOkAt)}</Row>
           <Row label="Background worker">
             <Badge ok={d.workerAlive}>{d.workerAlive ? (state.workerStatus ?? "Running") : "Not running"}</Badge>
           </Row>
         </dl>
-        {state.lastLoginError && (
+        {state.lastLoginError && !connected && (
           <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2.5 text-sm text-amber-900 ring-1 ring-inset ring-amber-200">
             Xelion rejected the username/password: {state.lastLoginError}
             {state.loginBlockedUntil && state.loginBlockedUntil > new Date() && <> Password logins are paused until {at(state.loginBlockedUntil)} to avoid locking the account.</>}
@@ -129,7 +134,7 @@ async function XelionSection({ searchParams }: { searchParams: PageProps<"/setti
               <span className="tabular-nums text-slate-600">{d.progress !== null ? `${d.progress}%` : "—"}</span>
             </div>
             <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={d.progress ?? 0}>
-              <div className="h-full rounded-full bg-teal-600 transition-all" style={{ width: `${d.progress ?? 0}%` }} />
+              <div className="h-full rounded-full bg-brand-600 transition-all" style={{ width: `${d.progress ?? 0}%` }} />
             </div>
             <p className="mt-1.5 text-xs text-slate-500">
               {state.oldestAvailableAt
@@ -156,7 +161,7 @@ async function XelionSection({ searchParams }: { searchParams: PageProps<"/setti
             <Row label="Last check for new calls">{at(state.lastPollAt)}</Row>
             <Row label="Next check for new calls">
               {state.paused ? "Paused" : at(state.nextPollAt)}{" "}
-              <a href="#sync-log" className="text-teal-700 hover:underline">
+              <a href="#sync-log" className="text-brand-700 hover:underline">
                 Sync log
               </a>
             </Row>
@@ -173,7 +178,7 @@ async function XelionSection({ searchParams }: { searchParams: PageProps<"/setti
         </div>
       </SettingsPanel>
 
-      <XelionSyncLog dashboard={d} kind={parseLogKind(sp.log)} failedOnly={one(sp.failed) === "1"} page={logPage} timeZone={tz} />
+      <XelionSyncLog dashboard={d} kind={parseLogKind(sp.log)} page={logPage} timeZone={tz} />
 
       <SettingsPanel title="Actions">
         <XelionActions

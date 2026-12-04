@@ -44,7 +44,7 @@ function SummaryCard({ label, icon: Icon, value, note, href }: { label: string; 
   const body = (
     <>
       <div className="flex items-center gap-2">
-        <Icon className={"size-4 shrink-0 text-teal-600"} aria-hidden />
+        <Icon className={"size-4 shrink-0 text-brand-600"} aria-hidden />
         <p className="truncate text-sm font-medium text-slate-600" title={label}>
           {label}
         </p>
@@ -62,7 +62,7 @@ function SummaryCard({ label, icon: Icon, value, note, href }: { label: string; 
   return href ? (
     <Link
       href={href}
-      className="group rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-teal-300 hover:shadow-md focus-visible:outline-2 focus-visible:outline-teal-600"
+      className="group rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-brand-300 hover:shadow-md focus-visible:outline-2 focus-visible:outline-brand-600"
     >
       {body}
     </Link>
@@ -207,7 +207,7 @@ async function Greeting() {
 
   return (
     <GreetingShell date={today} live={getEnv().XELION_ENABLED}>
-      Good {part}, <span className="text-teal-700">{firstName}</span>
+      Good {part}, <span className="text-brand-700">{firstName}</span>
     </GreetingShell>
   );
 }
@@ -218,7 +218,7 @@ function GreetingFallback() {
 
 function GreetingShell({ date, live, children }: { date: string; live?: boolean; children: React.ReactNode }) {
   return (
-    <header className="mb-6 flex flex-wrap items-end justify-between gap-3 border-l-4 border-teal-500 pl-4">
+    <header className="mb-6 flex flex-wrap items-end justify-between gap-3 border-l-4 border-brand-500 pl-4">
       <div>
         <p className="text-xs font-medium uppercase tracking-[0.14em] text-slate-500">{date}</p>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">{children}</h1>
@@ -226,8 +226,8 @@ function GreetingShell({ date, live, children }: { date: string; live?: boolean;
       {live !== undefined && (
         <span className="inline-flex items-center gap-2 rounded-full bg-white px-3 py-1 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
           <span className="relative flex size-2" aria-hidden>
-            {live && <span className="absolute inline-flex size-full animate-ping rounded-full bg-teal-400 opacity-60" />}
-            <span className={clsx("relative inline-flex size-2 rounded-full", live ? "bg-teal-500" : "bg-slate-300")} />
+            {live && <span className="absolute inline-flex size-full animate-ping rounded-full bg-brand-400 opacity-60" />}
+            <span className={clsx("relative inline-flex size-2 rounded-full", live ? "bg-brand-500" : "bg-slate-300")} />
           </span>
           {live ? "Live from Xelion" : "Xelion sync off"}
         </span>
@@ -322,7 +322,7 @@ async function LiveFigures({ searchParams }: { searchParams: PageProps<"/dashboa
                 <li key={l.name}>
                   <Link href={`/leads?line=${encodeURIComponent(l.name)}`} className="group block rounded-lg px-2 py-1.5 transition hover:bg-slate-50">
                     <div className="flex items-baseline justify-between gap-3 text-xs">
-                      <span className="truncate font-medium text-slate-700 group-hover:text-teal-700">{l.name}</span>
+                      <span className="truncate font-medium text-slate-700 group-hover:text-brand-700">{l.name}</span>
                       <span className="shrink-0 tabular-nums">
                         <span className="font-semibold text-slate-900">{fmt(l.incoming)}</span>
                         <span className="text-slate-400"> · </span>
@@ -330,7 +330,7 @@ async function LiveFigures({ searchParams }: { searchParams: PageProps<"/dashboa
                       </span>
                     </div>
                     <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100">
-                      <div className="h-full rounded-full bg-[#257de0]" style={{ width: `${Math.max(1, (l.incoming / maxLoc) * 100)}%` }} aria-hidden />
+                      <div className="h-full rounded-full bg-brand-600" style={{ width: `${Math.max(1, (l.incoming / maxLoc) * 100)}%` }} aria-hidden />
                     </div>
                   </Link>
                 </li>
@@ -341,7 +341,7 @@ async function LiveFigures({ searchParams }: { searchParams: PageProps<"/dashboa
       </div>
 
       <div className="mb-8 grid gap-6 md:grid-cols-2">
-        <Card title="Staff handling calls" icon={Users} action={<Link href="/settings/users" className="text-xs font-medium text-teal-700">All staff</Link>}>
+        <Card title="Staff handling calls" icon={Users} action={<Link href="/staff" className="text-xs font-medium text-brand-700">All staff</Link>}>
           {staff.length === 0 ? (
             <EmptyState icon={Users} text="No calls in this period." />
           ) : (
@@ -366,7 +366,7 @@ async function LiveFigures({ searchParams }: { searchParams: PageProps<"/dashboa
           )}
         </Card>
 
-        <Card title="Latest missed calls" icon={PhoneMissed} action={<Link href="/calls/missed" className="text-xs font-medium text-teal-700">View all</Link>}>
+        <Card title="Latest missed calls" icon={PhoneMissed} action={<Link href="/calls/missed" className="text-xs font-medium text-brand-700">View all</Link>}>
           {missed.length === 0 ? (
             <EmptyState icon={PhoneMissed} text="No missed calls." />
           ) : (

@@ -79,15 +79,14 @@ export type XelionDashboard = Awaited<ReturnType<typeof getXelionDashboard>>;
 
 export const LOG_KINDS = {
   all: "Everything",
-  poll: "Checks for new calls",
-  history: "History import",
-  login: "Sign-ins",
-  connection_test: "Connection tests",
-  worker: "Worker",
-  error: "Errors",
+  new_calls: "New calls found",
+  problems: "Problems",
+  history: "Older calls imported",
+  access: "Sign-ins & connection tests",
+  worker: "Sync service",
 } as const;
 export type LogKindFilter = keyof typeof LOG_KINDS;
-export const LOG_PAGE_SIZE = 50;
+export const LOG_PAGE_SIZE = 100;
 
 export function parseLogKind(v: string | string[] | undefined): LogKindFilter {
   const s = Array.isArray(v) ? v[0] : v;
@@ -99,13 +98,14 @@ export function parseLogKind(v: string | string[] | undefined): LogKindFilter {
  * "Sign-ins" includes session renewals. sincePrevious is the time since the
  * previous line of the same kind (e.g. minutes between two checks for new calls).
  */
-export async function listSyncLog({ kind, failedOnly, page }: { kind: LogKindFilter; failedOnly: boolean; page: number }) {
+export async function listSyncLog({ kind, page }: { kind: LogKindFilter; page: number }) {
   const db = getDb();
   const conds: SQL[] = [];
-  if (kind === "error") conds.push(eq(xelionSyncLog.ok, false));
-  else if (kind === "login") conds.push(sql`${xelionSyncLog.kind} in ('login', 'renew')`);
-  else if (kind !== "all") conds.push(eq(xelionSyncLog.kind, kind));
-  if (failedOnly) conds.push(eq(xelionSyncLog.ok, false));
+  if (kind === "problems") conds.push(eq(xelionSyncLog.ok, false));
+  else if (kind === "new_calls") conds.push(sql`${xelionSyncLog.kind} = 'poll' and ${xelionSyncLog.inserted} > 0`);
+  else if (kind === "access") conds.push(sql`${xelionSyncLog.kind} in ('login', 'renew', 'connection_test')`);
+  else if (kind === "history") conds.push(eq(xelionSyncLog.kind, "history"));
+  else if (kind === "worker") conds.push(sql`${xelionSyncLog.kind} in ('worker', 'error')`);
   const where = conds.length ? and(...conds) : undefined;
 
   const sincePrevious = sql<number | null>`extract(epoch from ${xelionSyncLog.startedAt} - lag(${xelionSyncLog.startedAt}) over (partition by ${xelionSyncLog.kind} order by ${xelionSyncLog.startedAt}, ${xelionSyncLog.id})) * 1000`;

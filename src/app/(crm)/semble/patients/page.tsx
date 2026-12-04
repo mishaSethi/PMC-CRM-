@@ -1,6 +1,7 @@
 import clsx from "clsx";
 import { Users } from "lucide-react";
 import type { Metadata } from "next";
+import { io } from "next/cache";
 import Link from "next/link";
 import { Suspense } from "react";
 import { PageHeader } from "@/components/page-header";
@@ -37,6 +38,8 @@ function dob(v: string | null): string {
 
 async function PatientsSection({ searchParams }: { searchParams: PageProps<"/semble/patients">["searchParams"] }) {
   const user = await requireUser();
+  // Cache Components: this section reads the current time ("in 3 min", upcoming bookings), so render it per request.
+  await io();
   if (!can(user, "semble.read")) return <AccessDenied />;
   const [sp, settings] = await Promise.all([searchParams, getSettings()]);
   const tz = settings["general.timezone"];
@@ -113,7 +116,7 @@ async function PatientsSection({ searchParams }: { searchParams: PageProps<"/sem
                     <td className="whitespace-nowrap px-4 py-3 text-slate-700">{p.postcode ?? "—"}</td>
                     <td className="whitespace-nowrap px-4 py-3">
                       {p.bookings > 0 ? (
-                        <Link href={`/semble/bookings?patient=${encodeURIComponent(p.sembleId)}`} className="font-medium text-teal-700 hover:text-teal-800">
+                        <Link href={`/semble/bookings?patient=${encodeURIComponent(p.sembleId)}`} className="font-medium text-brand-700 hover:text-brand-800">
                           {p.bookings} booking{p.bookings === 1 ? "" : "s"}
                         </Link>
                       ) : (

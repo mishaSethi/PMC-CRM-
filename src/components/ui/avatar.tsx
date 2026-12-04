@@ -26,7 +26,7 @@ export function Avatar({
   return (
     <span
       className={clsx(
-        "relative inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-teal-500 to-cyan-600 font-semibold text-white",
+        "relative inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-brand-500 to-brand-600 font-semibold text-white",
         s.box,
         className,
       )}

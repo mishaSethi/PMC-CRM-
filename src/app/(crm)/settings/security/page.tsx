@@ -63,14 +63,14 @@ async function SecuritySection() {
             const Icon = mobile ? Smartphone : Monitor;
             return (
               <li key={s.id} className="flex items-center gap-4 py-3 first:pt-0 last:pb-0">
-                <span className={clsx("flex size-10 shrink-0 items-center justify-center rounded-xl", current ? "bg-teal-50 text-teal-700" : "bg-slate-100 text-slate-500")}>
+                <span className={clsx("flex size-10 shrink-0 items-center justify-center rounded-xl", current ? "bg-brand-50 text-brand-700" : "bg-slate-100 text-slate-500")}>
                   <Icon className="size-5" aria-hidden />
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-900">
                     {describeDevice(s.userAgent)}
                     {current && (
-                      <span className="rounded-full bg-teal-50 px-2 py-0.5 text-[11px] font-medium text-teal-700 ring-1 ring-inset ring-teal-200">
+                      <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700 ring-1 ring-inset ring-brand-200">
                         This device
                       </span>
                     )}

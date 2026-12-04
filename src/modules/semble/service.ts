@@ -270,7 +270,7 @@ export const LOG_KINDS = {
   other: "Worker start/stop and tests",
 } as const;
 export type LogKindFilter = keyof typeof LOG_KINDS;
-export const LOG_PAGE_SIZE = 50;
+export const LOG_PAGE_SIZE = 100;
 
 export function parseLogFilters(sp: SP): { kind: LogKindFilter; page: number } {
   const kind = one(sp, "log");
@@ -317,4 +317,5 @@ export async function listSyncLog(f: { kind: LogKindFilter; page: number }) {
   return { rows, total, last24h: last24h! };
 }
 
+export type SembleDashboard = Awaited<ReturnType<typeof getSembleDashboard>>;
 export type SyncLogRow = Awaited<ReturnType<typeof listSyncLog>>["rows"][number];

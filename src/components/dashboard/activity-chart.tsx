@@ -11,9 +11,9 @@ import type { ActivityPoint } from "@/modules/dashboard/service";
  */
 
 const SERIES = [
-  { key: "answered", label: "Answered", color: "#257de0" },
+  { key: "answered", label: "Answered", color: "#2d5de0" },
   { key: "missed", label: "Missed", color: "#f47230" },
-  { key: "voicemail", label: "Voicemail", color: "#00b894" },
+  { key: "voicemail", label: "Voicemail", color: "#1d1c2d" },
 ] as const;
 
 const fmt = (n: number) => n.toLocaleString("en-GB");
@@ -142,7 +142,7 @@ export function ActivityChart({ data, unit }: { data: ActivityPoint[]; unit: "da
       </div>
 
       <details className="mt-4 text-sm">
-        <summary className="cursor-pointer text-xs font-medium text-teal-700">Show as table</summary>
+        <summary className="cursor-pointer text-xs font-medium text-brand-700">Show as table</summary>
         <div className="mt-2 max-h-64 overflow-auto">
           <table className="min-w-full text-xs">
             <thead className="text-left text-slate-500">

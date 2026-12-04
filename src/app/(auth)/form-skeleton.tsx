@@ -7,7 +7,7 @@ export function FormSkeleton({ fields }: { fields: number }) {
           <div className="mt-2 h-9 animate-pulse rounded-lg bg-slate-200" />
         </div>
       ))}
-      <div className="h-9 animate-pulse rounded-lg bg-teal-100" />
+      <div className="h-9 animate-pulse rounded-lg bg-brand-100" />
     </div>
   );
 }

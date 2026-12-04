@@ -60,7 +60,7 @@ function DayRow({ day, error }: { day: Day; error?: string }) {
             name={`day${d}_open`}
             checked={open}
             onChange={(e) => setOpen(e.target.checked)}
-            className="size-4 rounded border-slate-300 accent-teal-600"
+            className="size-4 rounded border-slate-300 accent-brand-600"
           />
           {name}
         </label>

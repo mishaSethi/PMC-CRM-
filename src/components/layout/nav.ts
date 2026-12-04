@@ -7,6 +7,7 @@ import {
   Target,
   UserSquare2,
   Settings,
+  Contact,
   type LucideIcon,
 } from "lucide-react";
 import { ALL_SETTINGS_SECTIONS } from "@/components/settings/sections";
@@ -78,6 +79,10 @@ export const NAV_GROUPS: NavGroup[] = [
         ],
       },
     ],
+  },
+  {
+    title: "Team",
+    items: [{ label: "Staff", href: "/staff", icon: Contact }],
   },
 ];
 

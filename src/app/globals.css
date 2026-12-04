@@ -1,10 +1,35 @@
 @import "tailwindcss";
 
+/*
+ * Colours taken from the clinic website:
+ *   #2D5DE0  blue – primary colour chosen for the CRM -> brand-600
+ *   #1D1C2D  dark navy – headings, reviews band   -> slate-900 (sidebar, headings)
+ *   #121727  near-black navy – menu text          -> slate-950
+ *   #384051  grey-navy – body text                -> slate-700
+ *   #FCFCFD  off-white – section background       -> page background
+ * Lighter brand shades are tints of #2D5DE0 with white; darker ones mix it with the navy #1D1C2D.
+ */
 @theme inline {
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+
+  --color-brand-50: color-mix(in oklab, #2d5de0 5%, white);
+  --color-brand-100: color-mix(in oklab, #2d5de0 11%, white);
+  --color-brand-200: color-mix(in oklab, #2d5de0 22%, white);
+  --color-brand-300: color-mix(in oklab, #2d5de0 42%, white);
+  --color-brand-400: color-mix(in oklab, #2d5de0 68%, white);
+  --color-brand-500: color-mix(in oklab, #2d5de0 86%, white);
+  --color-brand-600: #2d5de0;
+  --color-brand-700: color-mix(in oklab, #2d5de0 78%, #1d1c2d);
+  --color-brand-800: color-mix(in oklab, #2d5de0 55%, #1d1c2d);
+  --color-brand-900: color-mix(in oklab, #2d5de0 35%, #1d1c2d);
+
+  --color-slate-700: #384051;
+  --color-slate-800: color-mix(in oklab, #1d1c2d 80%, #384051);
+  --color-slate-900: #1d1c2d;
+  --color-slate-950: #121727;
 }
 
 body {
-  @apply bg-slate-50 text-slate-900 antialiased;
+  @apply bg-[#fcfcfd] text-slate-900 antialiased;
 }

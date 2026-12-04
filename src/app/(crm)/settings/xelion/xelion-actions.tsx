@@ -59,7 +59,7 @@ export function XelionActions({ canApprove, approved, paused, historicalStatus, 
             Retry failed
           </SubmitButton>
         </ActionForm>
-        <a href="/settings/xelion" className="inline-flex items-center px-2 text-sm font-semibold text-teal-700 hover:text-teal-800">
+        <a href="/settings/xelion" className="inline-flex items-center px-2 text-sm font-semibold text-brand-700 hover:text-brand-800">
           Refresh status
         </a>
       </div>

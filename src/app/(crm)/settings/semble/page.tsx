@@ -1,5 +1,6 @@
 import clsx from "clsx";
 import type { Metadata } from "next";
+import { io } from "next/cache";
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
 import { AccessDenied, PanelSkeleton, SettingsPanel } from "@/components/settings/panel";
@@ -9,7 +10,7 @@ import { getSembleDashboard, parseLogFilters } from "@/modules/semble/service";
 import { getSettings } from "@/modules/settings/service";
 import { AutoRefresh } from "./auto-refresh";
 import { SembleActions } from "./semble-actions";
-import { duration, relative, SyncLog } from "./sync-log";
+import { SyncLog, SyncStatus } from "./sync-log";
 
 export const metadata: Metadata = { title: "Semble integration" };
 
@@ -47,7 +48,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 function Stat({ label, value, href }: { label: string; value: number; href: string }) {
   return (
-    <Link href={href} className="rounded-xl border border-slate-200 p-4 transition hover:border-teal-300 hover:bg-teal-50/40">
+    <Link href={href} className="rounded-xl border border-slate-200 p-4 transition hover:border-brand-300 hover:bg-brand-50/40">
       <p className="text-xs font-medium text-slate-500">{label}</p>
       <p className="mt-1 text-2xl font-semibold tabular-nums text-slate-900">{value.toLocaleString("en-GB")}</p>
     </Link>
@@ -58,35 +59,23 @@ const STATUS = { not_started: "not started", running: "running", completed: "com
 
 async function SembleSection({ searchParams }: { searchParams: PageProps<"/settings/semble">["searchParams"] }) {
   const user = await requireUser();
+  // Cache Components: this section reads the current time ("in 3 min", upcoming bookings), so render it per request.
+  await io();
   if (!can(user, "settings.manage")) return <AccessDenied />;
   const [d, settings, sp] = await Promise.all([getSembleDashboard(), getSettings(), searchParams]);
   const tz = settings["general.timezone"];
   const logFilters = parseLogFilters(sp);
   const at = (v: Date | null) => formatDateTime(v, tz);
-  const atRel = (v: Date | null) => (v ? `${at(v)} (${relative(v)})` : "—");
   const { state, totals, config } = d;
   const connected = state.lastConnectionOkAt !== null && (!state.lastErrorAt || state.lastConnectionOkAt > state.lastErrorAt);
   const importing = state.patientsStatus === "running" || state.bookingsStatus === "running";
 
-  const nextPollAt = state.paused ? null : state.nextPollAt;
   return (
     <>
       <AutoRefresh seconds={30} />
-      <SettingsPanel
-        title="Sync schedule"
-        description={`The worker checks Semble for new and changed patients and bookings every ${Math.round(config.pollSeconds / 60) || 1} minute(s). This page refreshes itself every 30 seconds.`}
-      >
-        <dl className="divide-y divide-slate-100">
-          <Row label="Last check for changes">{atRel(state.lastPollAt)}</Row>
-          <Row label="Next check for changes">
-            {state.paused ? <Badge ok={null}>Paused</Badge> : !d.workerAlive ? <Badge ok={false}>Worker not running</Badge> : atRel(nextPollAt)}
-          </Row>
-          <Row label="Check interval">{duration(config.pollSeconds * 1000)}</Row>
-          <Row label="Last successful sync">{atRel(state.lastSuccessAt)}</Row>
-          <Row label="Worker doing now">{d.workerAlive ? (state.workerStatus ?? "—") : "Not running"}</Row>
-          <Row label="Worker last reported">{atRel(state.workerHeartbeatAt)}</Row>
-        </dl>
-      </SettingsPanel>
+      <SyncStatus d={d} timeZone={tz} />
+
+      <SyncLog kind={logFilters.kind} page={logFilters.page} timeZone={tz} />
 
       <SettingsPanel
         title="Semble connection"
@@ -131,7 +120,7 @@ async function SembleSection({ searchParams }: { searchParams: PageProps<"/setti
               <span className="tabular-nums text-slate-600">{d.bookingsProgress !== null ? `${d.bookingsProgress}%` : "—"}</span>
             </div>
             <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={d.bookingsProgress ?? 0}>
-              <div className="h-full rounded-full bg-teal-600 transition-all" style={{ width: `${d.bookingsProgress ?? 0}%` }} />
+              <div className="h-full rounded-full bg-brand-600 transition-all" style={{ width: `${d.bookingsProgress ?? 0}%` }} />
             </div>
             <p className="mt-1.5 text-xs text-slate-500">Progress is the share of the booking date range already imported (patients are imported first).</p>
           </div>
@@ -171,8 +160,6 @@ async function SembleSection({ searchParams }: { searchParams: PageProps<"/setti
           <code>semble-worker</code> service in Docker).
         </p>
       </SettingsPanel>
-
-      <SyncLog kind={logFilters.kind} page={logFilters.page} timeZone={tz} />
     </>
   );
 }

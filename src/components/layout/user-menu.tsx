@@ -90,7 +90,7 @@ export function UserMenu({ user }: { user: UserView }) {
         aria-controls={menuId}
         aria-label={`Account menu for ${user.name}`}
         className={clsx(
-          "group flex items-center gap-1.5 rounded-full p-0.5 pr-1.5 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600",
+          "group flex items-center gap-1.5 rounded-full p-0.5 pr-1.5 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600",
           open ? "bg-slate-100" : "hover:bg-slate-100",
         )}
       >
@@ -98,7 +98,7 @@ export function UserMenu({ user }: { user: UserView }) {
           name={user.name}
           initials={user.initials}
           src={user.avatarUrl}
-          className={clsx("ring-2 transition", open ? "ring-teal-500" : "ring-white group-hover:ring-teal-200")}
+          className={clsx("ring-2 transition", open ? "ring-brand-500" : "ring-white group-hover:ring-brand-200")}
         />
         <ChevronDown
           className={clsx("size-3.5 text-slate-500 transition-transform duration-200", open && "rotate-180")}
@@ -127,7 +127,7 @@ export function UserMenu({ user }: { user: UserView }) {
                 user.roleNames.map((r) => (
                   <span
                     key={r}
-                    className="rounded-full bg-teal-50 px-2 py-0.5 text-[11px] font-medium text-teal-700 ring-1 ring-inset ring-teal-200"
+                    className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700 ring-1 ring-inset ring-brand-200"
                   >
                     {r}
                   </span>
@@ -149,7 +149,7 @@ export function UserMenu({ user }: { user: UserView }) {
               onClick={() => setOpen(false)}
               className="group flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-slate-700 transition hover:bg-slate-50 hover:text-slate-900 focus:bg-slate-50 focus:outline-none"
             >
-              <span className="flex size-7 items-center justify-center rounded-md bg-slate-100 text-slate-500 transition group-hover:bg-teal-50 group-hover:text-teal-700 group-focus:bg-teal-50 group-focus:text-teal-700">
+              <span className="flex size-7 items-center justify-center rounded-md bg-slate-100 text-slate-500 transition group-hover:bg-brand-50 group-hover:text-brand-700 group-focus:bg-brand-50 group-focus:text-brand-700">
                 <Icon className="size-4" aria-hidden />
               </span>
               {label}

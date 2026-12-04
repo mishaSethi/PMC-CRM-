@@ -1,6 +1,7 @@
 import clsx from "clsx";
 import { CalendarCheck } from "lucide-react";
 import type { Metadata } from "next";
+import { io } from "next/cache";
 import Link from "next/link";
 import { Suspense } from "react";
 import { PageHeader } from "@/components/page-header";
@@ -46,6 +47,8 @@ const STATUS_STYLE: Record<string, string> = {
 
 async function BookingsSection({ searchParams }: { searchParams: PageProps<"/semble/bookings">["searchParams"] }) {
   const user = await requireUser();
+  // Cache Components: this section reads the current time ("in 3 min", upcoming bookings), so render it per request.
+  await io();
   if (!can(user, "semble.read")) return <AccessDenied />;
   const [sp, settings] = await Promise.all([searchParams, getSettings()]);
   const tz = settings["general.timezone"];
@@ -62,7 +65,7 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
   return (
     <div className="space-y-6">
       {f.patient && (
-        <p className="rounded-xl bg-teal-50 px-4 py-3 text-sm text-teal-900 ring-1 ring-inset ring-teal-100">
+        <p className="rounded-xl bg-brand-50 px-4 py-3 text-sm text-brand-900 ring-1 ring-inset ring-brand-100">
           Showing bookings for <strong>{forPatient ?? "patient " + f.patient}</strong>.{" "}
           <Link href={href({ patient: undefined, period: "upcoming", page: 1 })} className="font-semibold underline">
             Show all patients
@@ -130,7 +133,7 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
                       <td className="whitespace-nowrap px-4 py-3 tabular-nums">{formatDateTime(b.startsAt, tz)}</td>
                       <td className="px-4 py-3">
                         {b.patientSembleId ? (
-                          <Link href={href({ patient: b.patientSembleId, period: "all", page: 1 })} className="font-medium text-slate-900 hover:text-teal-700">
+                          <Link href={href({ patient: b.patientSembleId, period: "all", page: 1 })} className="font-medium text-slate-900 hover:text-brand-700">
                             {b.patientName ?? "Unknown patient"}
                           </Link>
                         ) : (

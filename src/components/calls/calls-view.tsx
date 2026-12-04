@@ -194,7 +194,7 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                     <td className="whitespace-nowrap px-4 py-3">
                       <div className="flex items-center gap-2">
                         {c.direction === "inbound" ? (
-                          <ArrowDownLeft className="size-4 text-teal-600" aria-label="Incoming" />
+                          <ArrowDownLeft className="size-4 text-brand-600" aria-label="Incoming" />
                         ) : (
                           <ArrowUpRight className="size-4 text-sky-600" aria-label="Outgoing" />
                         )}

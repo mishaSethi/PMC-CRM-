@@ -95,7 +95,7 @@ async function AccountSection() {
                   <ul className="mt-1.5 space-y-1 text-sm text-slate-600">
                     {items.map((i) => (
                       <li key={i} className="flex gap-2">
-                        <span className="mt-2 size-1 shrink-0 rounded-full bg-teal-500" aria-hidden />
+                        <span className="mt-2 size-1 shrink-0 rounded-full bg-brand-500" aria-hidden />
                         {i}
                       </li>
                     ))}
