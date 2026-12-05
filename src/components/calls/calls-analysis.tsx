@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { CurrentUser } from "@/lib/auth/dal";
 import type { Scope } from "@/lib/rbac/permissions";
 import { BOOKING_WINDOW_DAYS, getCallAnalysis } from "@/modules/calls/analysis";
-import { periodStart, PERIODS, type CallFilters } from "@/modules/calls/service";
+import { periodLabel, periodParams, periodRange, type CallFilters } from "@/modules/calls/service";
 import { CallsOutcomeDonut, type DonutSlice } from "./calls-outcome-donut";
 import { CallsTimelineChart } from "./calls-timeline-chart";
 
@@ -60,10 +60,12 @@ const td = "px-3 py-2 tabular-nums";
  */
 export async function CallsAnalysis({ user, scope, filters, timeZone }: { user: CurrentUser; scope: Scope; filters: CallFilters; timeZone: string }) {
   // The page number only affects the call list below, so it is left out of the cache key.
-  const f: Omit<CallFilters, "page"> = { period: filters.period, direction: filters.direction, outcome: filters.outcome, recording: filters.recording, line: filters.line, q: filters.q };
-  const a = await getCallAnalysis(user.id, scope, f, periodStart(f.period, timeZone), timeZone);
+  const f: Omit<CallFilters, "page"> = { period: filters.period, from: filters.from, to: filters.to, direction: filters.direction, outcome: filters.outcome, recording: filters.recording, line: filters.line, q: filters.q };
+  const { start, end } = periodRange(f, timeZone);
+  const a = await getCallAnalysis(user.id, scope, f, start, timeZone, end);
   const k = a.kpi;
-  const missedHref = `/calls/missed?period=${filters.period}`;
+  const periodQuery = new URLSearchParams(Object.entries(periodParams(filters)).filter((e): e is [string, string] => Boolean(e[1]))).toString();
+  const missedHref = `/calls/missed?${periodQuery}`;
 
   const slices: DonutSlice[] = [
     { key: "booked", label: "Booked", value: k.booked, color: "#f47230" },
@@ -86,7 +88,7 @@ export async function CallsAnalysis({ user, scope, filters, timeZone }: { user: 
 
       {/* Charts */}
       <div className="grid gap-6 xl:grid-cols-5">
-        <Card title={`Calls per ${a.unit}`} note={`${PERIODS[filters.period]} · clinic time`} className="xl:col-span-3">
+        <Card title={`Calls per ${a.unit}`} note={`${periodLabel(filters)} · clinic time`} className="xl:col-span-3">
           <CallsTimelineChart points={a.timeline} unit={a.unit} />
         </Card>
         <Card title="Incoming calls by result" note={`${fmt(k.incoming)} incoming`} className="xl:col-span-2">
@@ -116,7 +118,7 @@ export async function CallsAnalysis({ user, scope, filters, timeZone }: { user: 
                   {a.lines.map((l, i) => (
                     <tr key={l.name} className="hover:bg-slate-50/60">
                       <td className="py-2 pl-5 pr-3">
-                        <Link href={`/calls?period=${filters.period}&line=${encodeURIComponent(l.name)}`} className="font-medium text-slate-900 hover:text-brand-700">
+                        <Link href={`/calls?${periodQuery}&line=${encodeURIComponent(l.name)}`} className="font-medium text-slate-900 hover:text-brand-700">
                           <span className="mr-1.5 text-xs tabular-nums text-slate-400">{i + 1}.</span>
                           {l.name}
                         </Link>

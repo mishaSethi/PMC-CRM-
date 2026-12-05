@@ -1,10 +1,11 @@
 import "server-only";
 
-import { and, count, desc, eq, gte, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, gte, ilike, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import { cacheLife } from "next/cache";
 import { getDb } from "@/db/client";
 import { calls, teamMembers } from "@/db/schema";
 import type { CurrentUser } from "@/lib/auth/dal";
+import { addDays, formatDayRange, parseDay, startOfDayIn } from "@/lib/dates";
 import { resolveScope, type Scope } from "@/lib/rbac/permissions";
 
 /**
@@ -15,12 +16,16 @@ import { resolveScope, type Scope } from "@/lib/rbac/permissions";
  */
 
 export const PERIODS = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days", all: "All time" } as const;
-export type Period = keyof typeof PERIODS;
+/** "custom" = the from/to days chosen in the date range picker. */
+export type Period = keyof typeof PERIODS | "custom";
 export const OUTCOMES = { answered: "Answered", missed: "Missed", voicemail: "Voicemail", outbound: "Outgoing", unknown: "Unknown" } as const;
 export type Outcome = keyof typeof OUTCOMES;
 
 export type CallFilters = {
   period: Period;
+  /** Custom range (period "custom"): first and last day, "YYYY-MM-DD" in the clinic's time zone. */
+  from?: string;
+  to?: string;
   direction?: "inbound" | "outbound";
   outcome?: Outcome;
   recording?: boolean;
@@ -53,9 +58,34 @@ export function scopeWhere(user: Pick<CurrentUser, "id">, scope: Scope): SQL | u
   return or(eq(calls.assignedUserId, user.id), inArray(calls.assignedUserId, teamUsers));
 }
 
-/** Start of the period in the clinic's time zone. */
+/** Start (inclusive) and end (exclusive) of the filter's period. Null = open-ended. */
+export function periodRange(f: Pick<CallFilters, "period" | "from" | "to">, timeZone: string): { start: Date | null; end: Date | null } {
+  if (f.period === "custom") {
+    return {
+      start: f.from ? startOfDayIn(f.from, timeZone) : null,
+      end: f.to ? startOfDayIn(addDays(f.to, 1), timeZone) : null,
+    };
+  }
+  return { start: periodStart(f.period, timeZone), end: null };
+}
+
+/** Human label for the filter's period, e.g. "Last 30 days" or "1 – 30 Nov 2026". */
+export function periodLabel(f: Pick<CallFilters, "period" | "from" | "to">): string {
+  if (f.period !== "custom") return PERIODS[f.period];
+  if (f.from && f.to) return formatDayRange(f.from, f.to);
+  if (f.from) return `From ${formatDayRange(f.from, f.from)}`;
+  if (f.to) return `Up to ${formatDayRange(f.to, f.to)}`;
+  return PERIODS.all;
+}
+
+/** The period as URL parameters (period=…, or from=…&to=… for a custom range). */
+export function periodParams(f: Pick<CallFilters, "period" | "from" | "to">): Record<string, string | undefined> {
+  return f.period === "custom" ? { from: f.from, to: f.to } : { period: f.period };
+}
+
+/** Start of a preset period in the clinic's time zone. */
 export function periodStart(period: Period, timeZone: string): Date | null {
-  if (period === "all") return null;
+  if (period === "all" || period === "custom") return null;
   const now = new Date();
   if (period === "7d") return new Date(now.getTime() - 7 * 86400_000);
   if (period === "30d") return new Date(now.getTime() - 30 * 86400_000);
@@ -75,13 +105,22 @@ function escapeLike(v: string): string {
 }
 
 function filterWhere(user: CurrentUser, scope: Scope, f: Omit<CallFilters, "page">, timeZone: string, withOutcome = true): SQL | undefined {
-  return filterWhereFrom(user, scope, f, periodStart(f.period, timeZone), withOutcome);
+  const { start, end } = periodRange(f, timeZone);
+  return filterWhereFrom(user, scope, f, start, withOutcome, end);
 }
 
-/** The call filters as SQL, with the period start already worked out (so cached callers need not read the clock). */
-export function filterWhereFrom(user: Pick<CurrentUser, "id">, scope: Scope, f: Omit<CallFilters, "page">, start: Date | null, withOutcome = true): SQL | undefined {
+/** The call filters as SQL, with the period already worked out (so cached callers need not read the clock). */
+export function filterWhereFrom(
+  user: Pick<CurrentUser, "id">,
+  scope: Scope,
+  f: Omit<CallFilters, "page">,
+  start: Date | null,
+  withOutcome = true,
+  end: Date | null = null,
+): SQL | undefined {
   const conditions: (SQL | undefined)[] = [scopeWhere(user, scope)];
   if (start) conditions.push(gte(calls.startedAt, start));
+  if (end) conditions.push(lt(calls.startedAt, end));
   if (f.direction) conditions.push(eq(calls.direction, f.direction));
   if (withOutcome && f.outcome) conditions.push(eq(calls.outcome, f.outcome));
   if (f.recording !== undefined) conditions.push(eq(calls.recordingAvailable, f.recording));
@@ -188,7 +227,7 @@ export async function markRecordingMissing(id: string) {
     .where(eq(calls.id, id));
 }
 
-/** Parses ?period=&direction=&outcome=&recording=&q=&page= into filters (unknown values are ignored). */
+/** Parses ?period=&from=&to=&direction=&outcome=&recording=&q=&page= into filters (unknown values are ignored). A from/to day means a custom range. */
 export function parseCallFilters(sp: Record<string, string | string[] | undefined>, defaults: Partial<CallFilters> = {}): CallFilters {
   const one = (k: string) => (Array.isArray(sp[k]) ? sp[k][0] : sp[k]);
   const period = one("period");
@@ -196,8 +235,14 @@ export function parseCallFilters(sp: Record<string, string | string[] | undefine
   const outcome = one("outcome");
   const recording = one("recording");
   const page = Number(one("page"));
+  let from = parseDay(one("from"));
+  let to = parseDay(one("to"));
+  if (from && to && from > to) [from, to] = [to, from];
+  const custom = Boolean(from || to);
   return {
-    period: period && period in PERIODS ? (period as Period) : (defaults.period ?? "30d"),
+    period: custom ? "custom" : period && period in PERIODS ? (period as Period) : (defaults.period ?? "30d"),
+    from: custom ? from : undefined,
+    to: custom ? to : undefined,
     direction: direction === "inbound" || direction === "outbound" ? direction : defaults.direction,
     outcome: outcome && outcome in OUTCOMES ? (outcome as Outcome) : defaults.outcome,
     recording: recording === "yes" ? true : recording === "no" ? false : defaults.recording,
@@ -206,3 +251,4 @@ export function parseCallFilters(sp: Record<string, string | string[] | undefine
     page: Number.isInteger(page) && page > 0 && page < 100_000 ? page : 1,
   };
 }
+

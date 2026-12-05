@@ -5,7 +5,7 @@ import { cacheLife } from "next/cache";
 import { getDb } from "@/db/client";
 import { calls } from "@/db/schema";
 import type { Scope } from "@/lib/rbac/permissions";
-import { filterWhereFrom, type CallFilters, type Period } from "./service";
+import { filterWhereFrom, type CallFilters } from "./service";
 
 /**
  * Call analysis for the All Calls page, built only from real data:
@@ -46,8 +46,12 @@ export type CallAnalysis = {
   staff: { ref: string; name: string | null; answered: number; outgoing: number; booked: number }[];
 };
 
-export function timelineUnit(period: Period): TimelineUnit {
-  return period === "today" ? "hour" : period === "all" ? "month" : "day";
+/** Hours for a day or two, days up to about three months, months beyond that. */
+export function timelineUnit(period: CallFilters["period"], start: Date | null = null, end: Date | null = null): TimelineUnit {
+  if (period !== "custom") return period === "today" ? "hour" : period === "all" ? "month" : "day";
+  if (!start) return "month";
+  const days = ((end ?? new Date()).getTime() - start.getTime()) / 86400_000;
+  return days <= 2 ? "hour" : days <= 92 ? "day" : "month";
 }
 
 /**
@@ -61,12 +65,14 @@ export async function getCallAnalysis(
   filters: Omit<CallFilters, "page">,
   start: Date | null,
   timeZone: string,
+  /** End of a custom range (exclusive); null = up to now. */
+  end: Date | null = null,
 ): Promise<CallAnalysis> {
   "use cache";
   cacheLife({ stale: 30, revalidate: 60, expire: 120 });
 
-  const unit = timelineUnit(filters.period);
-  const where = filterWhereFrom({ id: userId }, scope, filters, start) ?? sql`true`;
+  const unit = timelineUnit(filters.period, start, end);
+  const where = filterWhereFrom({ id: userId }, scope, filters, start, true, end) ?? sql`true`;
   const window = `${BOOKING_WINDOW_DAYS} days`;
   const step = `1 ${unit}`;
 
@@ -101,7 +107,7 @@ export async function getCallAnalysis(
     buckets as (
       select generate_series(
         date_trunc(${unit}, coalesce(${start}::timestamptz, (select min(started_at) from x)) at time zone ${timeZone}),
-        date_trunc(${unit}, now() at time zone ${timeZone}),
+        date_trunc(${unit}, coalesce(${end}::timestamptz - interval '1 millisecond', now()) at time zone ${timeZone}),
         ${step}::interval
       ) as bucket
     ),
