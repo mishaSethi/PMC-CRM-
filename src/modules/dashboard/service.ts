@@ -1,7 +1,6 @@
 import "server-only";
 
 import { sql, type SQL } from "drizzle-orm";
-import { cacheLife } from "next/cache";
 import { getDb } from "@/db/client";
 import type { CurrentUser } from "@/lib/auth/dal";
 
@@ -152,14 +151,10 @@ export async function getRecentMissed(user: UserRef, scope: Scope) {
 }
 
 /**
- * Everything the dashboard shows, cached briefly per user, access scope, range
- * and time zone. These queries aggregate months of calls; new calls arrive only
- * every couple of minutes (the Xelion poll interval), so figures at most two
- * minutes old are as fresh as the data itself.
+ * Everything the dashboard shows, read fresh from the database on every visit
+ * (not cached), so it always matches the Leads and All Calls pages.
  */
 export async function getDashboardFigures(userId: string, scope: Scope, range: Range, tz: string) {
-  "use cache";
-  cacheLife({ stale: 30, revalidate: 60, expire: 120 });
   const user = { id: userId };
   const [summary, activity, locations, staff, missed] = await Promise.all([
     getSummary(user, scope, range, tz),

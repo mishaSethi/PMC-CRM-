@@ -2,7 +2,7 @@ import { vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { describe, expect, it } from "vitest";
 import { addDays, addMonths, daysBetween, endOfMonth, formatDayRange, parseDay, startOfDayIn, startOfWeek, todayIn } from "../../src/lib/dates";
-import { parseCallFilters, periodLabel, periodRange } from "../../src/modules/calls/service";
+import { parseCallFilters, periodLabel, periodRange, periodStart } from "../../src/modules/calls/service";
 
 describe("calendar days", () => {
   it("accepts only real days", () => {
@@ -52,6 +52,14 @@ describe("call filters with a date range", () => {
     const { start, end } = periodRange(f, "Europe/London");
     expect(start?.toISOString()).toBe("2026-11-01T00:00:00.000Z");
     expect(end?.toISOString()).toBe("2026-12-01T00:00:00.000Z"); // the whole of 30 Nov is included
+  });
+
+  it("counts 'last N days' as whole days in clinic time, like the Dashboard", () => {
+    const now = new Date("2026-12-05T09:53:00Z");
+    expect(periodStart("30d", "Europe/London", now)?.toISOString()).toBe("2026-11-06T00:00:00.000Z");
+    expect(periodStart("7d", "Europe/London", now)?.toISOString()).toBe("2026-11-29T00:00:00.000Z");
+    expect(periodStart("today", "Europe/London", now)?.toISOString()).toBe("2026-12-05T00:00:00.000Z");
+    expect(periodStart("today", "Europe/London", new Date("2026-07-01T10:00:00Z"))?.toISOString()).toBe("2026-06-30T23:00:00.000Z");
   });
 
   it("ignores invalid days and keeps presets", () => {

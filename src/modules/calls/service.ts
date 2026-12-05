@@ -5,7 +5,7 @@ import { cacheLife } from "next/cache";
 import { getDb } from "@/db/client";
 import { calls, teamMembers } from "@/db/schema";
 import type { CurrentUser } from "@/lib/auth/dal";
-import { addDays, formatDayRange, parseDay, startOfDayIn } from "@/lib/dates";
+import { addDays, formatDayRange, parseDay, startOfDayIn, todayIn } from "@/lib/dates";
 import { resolveScope, type Scope } from "@/lib/rbac/permissions";
 
 /**
@@ -83,21 +83,15 @@ export function periodParams(f: Pick<CallFilters, "period" | "from" | "to">): Re
   return f.period === "custom" ? { from: f.from, to: f.to } : { period: f.period };
 }
 
-/** Start of a preset period in the clinic's time zone. */
-export function periodStart(period: Period, timeZone: string): Date | null {
+/**
+ * Start of a preset period in the clinic's time zone. "Last 7/30 days" are whole
+ * days: today plus the 6/29 days before it, from midnight (the same as the
+ * Dashboard and the date range picker).
+ */
+export function periodStart(period: Period, timeZone: string, now = new Date()): Date | null {
   if (period === "all" || period === "custom") return null;
-  const now = new Date();
-  if (period === "7d") return new Date(now.getTime() - 7 * 86400_000);
-  if (period === "30d") return new Date(now.getTime() - 30 * 86400_000);
-  // "today": midnight in the clinic's zone.
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-GB", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
-      .formatToParts(now)
-      .map((p) => [p.type, p.value]),
-  );
-  const zonedNowAsUtc = Date.UTC(+parts.year!, +parts.month! - 1, +parts.day!, +parts.hour!, +parts.minute!, +parts.second!);
-  const offset = zonedNowAsUtc - Math.floor(now.getTime() / 1000) * 1000;
-  return new Date(Date.UTC(+parts.year!, +parts.month! - 1, +parts.day!) - offset);
+  const back = period === "7d" ? 6 : period === "30d" ? 29 : 0; // "today": from midnight
+  return startOfDayIn(addDays(todayIn(timeZone, now), -back), timeZone);
 }
 
 function escapeLike(v: string): string {

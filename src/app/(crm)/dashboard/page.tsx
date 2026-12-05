@@ -18,6 +18,7 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { ActivityChart } from "@/components/dashboard/activity-chart";
+import { AutoRefresh } from "@/components/ui/auto-refresh";
 import { requireUser } from "@/lib/auth/dal";
 import { getEnv } from "@/lib/env";
 import { formatDateTime } from "@/lib/format";
@@ -384,6 +385,8 @@ async function LiveFigures({ searchParams }: { searchParams: PageProps<"/dashboa
 export default function DashboardPage(props: PageProps<"/dashboard">) {
   return (
     <>
+      {/* New calls are imported every couple of minutes; keep the figures current while the page is open. */}
+      <AutoRefresh seconds={60} />
       <Suspense fallback={<GreetingFallback />}>
         <Greeting />
       </Suspense>
