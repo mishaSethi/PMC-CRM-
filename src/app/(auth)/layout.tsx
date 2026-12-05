@@ -5,7 +5,7 @@ import Image from "next/image";
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen bg-slate-50">
-      <aside className="relative hidden w-[44%] max-w-xl flex-col justify-between overflow-hidden bg-slate-900 p-10 text-white lg:flex">
+      <aside className="relative hidden w-[44%] max-w-xl flex-col justify-between overflow-hidden bg-slate-900 p-10 dark:bg-[#0b0f1a] dark:ring-1 dark:ring-slate-200 text-white lg:flex">
         <div className="pointer-events-none absolute -right-24 -top-24 size-80 rounded-full bg-brand-500/10" aria-hidden />
         <div className="pointer-events-none absolute -bottom-32 -left-16 size-96 rounded-full bg-brand-400/5" aria-hidden />
         <div aria-hidden />
@@ -29,7 +29,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
 
       <main className="flex flex-1 items-center justify-center px-6 py-12">
         <div className="w-full max-w-sm">
-          <div className="mb-10">
+          <div className="mb-10 dark:inline-block dark:rounded-xl dark:bg-[#fff] dark:px-3 dark:py-2">
             <Image src="/brand/pmc-logo-transparent.png" alt="Private Medical Clinic" width={1899} height={376} unoptimized priority className="h-auto w-[200px]" />
           </div>
           {children}

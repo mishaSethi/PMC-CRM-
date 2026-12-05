@@ -253,7 +253,7 @@ function BookingList({ title, rows, timeZone, empty }: { title: string; rows: Pa
 /** Placeholder shown while the patient popup loads. */
 export function DialogLoading() {
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/40 p-8">
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/40 p-8 dark:bg-black/60">
       <div className="w-full max-w-3xl animate-pulse rounded-2xl bg-white p-8 shadow-2xl">
         <div className="h-6 w-1/3 rounded bg-slate-200" />
         <div className="mt-3 h-4 w-1/2 rounded bg-slate-100" />

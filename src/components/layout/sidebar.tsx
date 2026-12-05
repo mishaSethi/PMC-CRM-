@@ -18,7 +18,7 @@ function Logo({ compact = false }: { compact?: boolean }) {
   return (
     <Link
       href="/dashboard"
-      className="group block rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-400"
+      className="group block rounded-lg dark:bg-[#fff] dark:px-2.5 dark:py-1.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-400"
       aria-label="Private Medical Clinic CRM – go to dashboard"
     >
       <Image

@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* Dark mode: on when <html> has the `dark` class (set by the theme switch in the top bar). */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /*
  * Colours taken from the clinic website:
  *   #2D5DE0  blue – primary colour chosen for the CRM -> brand-600
@@ -12,7 +15,10 @@
 @theme inline {
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+}
 
+/* Not `inline`: utilities read these through CSS variables, so `.dark` below can swap them. */
+@theme {
   --color-brand-50: color-mix(in oklab, #2d5de0 5%, white);
   --color-brand-100: color-mix(in oklab, #2d5de0 11%, white);
   --color-brand-200: color-mix(in oklab, #2d5de0 22%, white);
@@ -30,6 +36,89 @@
   --color-slate-950: #121727;
 }
 
+:root {
+  --page-bg: #fcfcfd;
+}
+
 body {
-  @apply bg-[#fcfcfd] text-slate-900 antialiased;
+  @apply text-slate-900 antialiased;
+  background-color: var(--page-bg);
+}
+
+/*
+ * Dark theme. Rather than a dark: variant on every element, the palette is swapped:
+ * the slate scale is reversed (light text, dark surfaces), white cards become dark
+ * navy, and the pale tints behind status chips become deep tints with light text.
+ * Solid colours used behind white text (brand-600, rose-600, …) stay as they are.
+ */
+.dark {
+  --page-bg: #0f1320;
+  --surface: #161b2b;
+
+  --color-slate-50: #1a2030;
+  --color-slate-100: #212839;
+  --color-slate-200: #2b3446;
+  --color-slate-300: #3a4458;
+  --color-slate-400: #6b768c;
+  --color-slate-500: #8f99ad;
+  --color-slate-600: #a9b2c3;
+  --color-slate-700: #c4cbd8;
+  --color-slate-800: #dbe0e8;
+  --color-slate-900: #eef1f6;
+  --color-slate-950: #f7f8fb;
+
+  --color-brand-50: color-mix(in oklab, #2d5de0 14%, #161b2b);
+  --color-brand-100: color-mix(in oklab, #2d5de0 22%, #161b2b);
+  --color-brand-200: color-mix(in oklab, #2d5de0 40%, #161b2b);
+  --color-brand-300: color-mix(in oklab, #2d5de0 60%, #161b2b);
+  --color-brand-700: color-mix(in oklab, #2d5de0 55%, white);
+  --color-brand-800: color-mix(in oklab, #2d5de0 40%, white);
+  --color-brand-900: color-mix(in oklab, #2d5de0 25%, white);
+
+  --color-emerald-50: color-mix(in oklab, #10b981 12%, #161b2b);
+  --color-emerald-100: color-mix(in oklab, #10b981 18%, #161b2b);
+  --color-emerald-200: color-mix(in oklab, #10b981 35%, #161b2b);
+  --color-emerald-700: #6ee7b7;
+  --color-emerald-800: #a7f3d0;
+  --color-emerald-900: #d1fae5;
+
+  --color-rose-50: color-mix(in oklab, #f43f5e 12%, #161b2b);
+  --color-rose-100: color-mix(in oklab, #f43f5e 18%, #161b2b);
+  --color-rose-200: color-mix(in oklab, #f43f5e 35%, #161b2b);
+  --color-rose-700: #fda4af;
+  --color-rose-800: #fecdd3;
+  --color-rose-900: #ffe4e6;
+
+  --color-amber-50: color-mix(in oklab, #f59e0b 12%, #161b2b);
+  --color-amber-100: color-mix(in oklab, #f59e0b 18%, #161b2b);
+  --color-amber-200: color-mix(in oklab, #f59e0b 35%, #161b2b);
+  --color-amber-700: #fcd34d;
+  --color-amber-800: #fde68a;
+  --color-amber-900: #fef3c7;
+
+  --color-sky-50: color-mix(in oklab, #0ea5e9 12%, #161b2b);
+  --color-sky-100: color-mix(in oklab, #0ea5e9 18%, #161b2b);
+  --color-sky-200: color-mix(in oklab, #0ea5e9 35%, #161b2b);
+  --color-sky-700: #7dd3fc;
+  --color-sky-800: #bae6fd;
+  --color-sky-900: #e0f2fe;
+
+  --color-teal-700: #5eead4;
+}
+
+/*
+ * White cards and panels become the dark surface (text-white stays white).
+ * :where() keeps these as weak as a normal utility, so hover: colours still win.
+ */
+@layer utilities {
+  :where(.dark) .bg-white {
+    background-color: var(--surface);
+  }
+  /* Attribute selector: an escaped class name for bg-white/80 breaks the dev CSS build. */
+  :where(.dark) [class~="bg-white/80"] {
+    background-color: color-mix(in oklab, var(--surface) 80%, transparent);
+  }
+  :where(.dark) .ring-white {
+    --tw-ring-color: var(--surface);
+  }
 }

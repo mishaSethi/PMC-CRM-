@@ -97,7 +97,7 @@ export function SettingsJumpNav({ ids }: { ids: string[] }) {
   return (
     <nav
       aria-label="Settings groups"
-      className="sticky top-14 z-10 -mx-4 border-b border-slate-200/80 bg-[#fcfcfd]/90 px-4 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8"
+      className="sticky top-14 z-10 -mx-4 border-b border-slate-200/80 bg-[#fcfcfd]/90 dark:bg-[#0f1320]/90 px-4 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8"
     >
       <ul ref={listRef} className="-mx-1 flex gap-1 overflow-x-auto px-1 py-2.5 [scrollbar-width:none]">
         {groups.map(({ id, title, icon: Icon }) => {

@@ -109,7 +109,7 @@ export function ActivityChart({ data, unit }: { data: ActivityPoint[]; unit: "da
         {/* Tooltip: sits above the plot so it never hides the bars. */}
         {active && hover !== null && (
           <div
-            className="pointer-events-none absolute bottom-full z-10 mb-1 w-52 rounded-xl bg-slate-900 px-3.5 py-3 text-xs text-white shadow-xl shadow-slate-900/20"
+            className="pointer-events-none absolute bottom-full z-10 mb-1 w-52 rounded-xl bg-slate-900 px-3.5 dark:bg-[#262f45] dark:ring-1 dark:ring-slate-300 py-3 text-xs text-white shadow-xl shadow-slate-900/20"
             style={{ left: `clamp(2.75rem, calc(2.75rem + (100% - 2.75rem) * ${(hover + 0.5) / data.length} - 6.5rem), calc(100% - 13rem))` }}
             role="status"
           >

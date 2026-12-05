@@ -57,7 +57,7 @@ export function ConfirmAction({
       <dialog
         ref={ref}
         aria-labelledby={titleId}
-        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white p-0 text-left shadow-xl ring-1 ring-slate-900/10 backdrop:bg-slate-950/40"
+        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white p-0 text-left shadow-xl ring-1 ring-slate-900/10 backdrop:bg-slate-950/40 dark:backdrop:bg-black/60"
       >
         <ActionForm action={dispatch}>
           {Object.entries(fields).map(([name, value]) => (

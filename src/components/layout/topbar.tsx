@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { findNavItem } from "./nav";
+import { ThemeToggle } from "./theme-toggle";
 
 const crumbClass =
   "rounded-sm transition hover:text-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600";
@@ -49,6 +50,7 @@ export function Topbar({ actions }: { actions?: ReactNode }) {
         </nav>
 
         <div className="flex shrink-0 items-center gap-3">
+          <ThemeToggle />
           {actions}
         </div>
       </div>

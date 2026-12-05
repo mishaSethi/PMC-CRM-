@@ -30,7 +30,7 @@ export function DialogShell({ title, closeHref, children }: { title: string; clo
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 sm:p-8"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 dark:bg-black/60 sm:p-8"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) router.replace(closeHref, { scroll: false });
       }}
