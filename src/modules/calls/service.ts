@@ -295,7 +295,7 @@ export async function semblePatientsForCalls(rows: Pick<CallRow, "id" | "directi
   const { rows: found } = await getDb().execute(sql`
     select ph as phone, p.semble_id as id, coalesce(nullif(p.full_name, ''), trim(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, '')), 'Unnamed patient') as name
     from semble_patients p, unnest(string_to_array(p.phone_search, ' ')) as ph
-    where ph = any(${phones}::text[])
+    where ph = any(string_to_array(${phones.join(",")}, ','))
     order by p.last_name, p.first_name
   `);
   const byPhone = new Map<string, CallPatient[]>();
