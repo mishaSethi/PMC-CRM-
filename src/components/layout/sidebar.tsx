@@ -12,26 +12,23 @@ function isActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-// The clinic logo exactly as supplied (public/brand/pmc-logo-full.png, 1899x376,
-// white background). On the dark sidebar it sits on a white card.
+// The clinic logo in its original colours with the white background removed
+// (public/brand/pmc-logo-transparent.png, made from pmc-logo-full.png).
 function Logo({ compact = false }: { compact?: boolean }) {
   return (
     <Link
       href="/dashboard"
-      className={clsx(
-        "group block rounded-xl bg-white shadow-sm shadow-black/20 ring-1 ring-white/10 transition hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400",
-        compact ? "px-3 py-2" : "px-4 py-3.5",
-      )}
+      className="group block rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-400"
       aria-label="Private Medical Clinic CRM – go to dashboard"
     >
       <Image
-        src="/brand/pmc-logo-full.png"
+        src="/brand/pmc-logo-transparent.png"
         alt="Private Medical Clinic"
         width={1899}
         height={376}
         unoptimized
         priority
-        className={compact ? "h-7 w-auto" : "mx-auto h-auto w-full max-w-[180px]"}
+        className={compact ? "h-7 w-auto" : "h-auto w-full max-w-[190px]"}
       />
     </Link>
   );
@@ -51,12 +48,12 @@ export function Sidebar() {
   return (
     <>
       {/* Mobile top bar */}
-      <div className="flex items-center justify-between bg-slate-900 px-4 py-3 lg:hidden">
+      <div className="flex items-center justify-between border-b border-slate-200 bg-slate-100 px-4 py-3 lg:hidden">
         <Logo compact />
         <button
           type="button"
           onClick={() => setMobileOpen((v) => !v)}
-          className="rounded-lg p-2 text-slate-300 hover:bg-slate-800 hover:text-white"
+          className="rounded-lg p-2 text-slate-700 hover:bg-white hover:text-slate-900"
           aria-label={mobileOpen ? "Close menu" : "Open menu"}
           aria-expanded={mobileOpen}
         >
@@ -66,11 +63,11 @@ export function Sidebar() {
 
       <aside
         className={clsx(
-          "w-full shrink-0 flex-col bg-slate-900 lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-68",
+          "w-full shrink-0 flex-col border-b border-slate-200 bg-slate-100 lg:sticky lg:border-b-0 lg:border-r lg:top-0 lg:flex lg:h-screen lg:w-68",
           mobileOpen ? "flex" : "hidden",
         )}
       >
-        <div className="hidden px-4 pb-6 pt-5 lg:block">
+        <div className="hidden px-6 pb-6 pt-6 lg:block">
           <Logo />
         </div>
 
@@ -94,15 +91,15 @@ export function Sidebar() {
                           className={clsx(
                             "group flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
                             active
-                              ? "bg-brand-500/15 text-brand-300 ring-1 ring-inset ring-brand-400/20"
-                              : "text-slate-300 hover:bg-slate-800 hover:text-white",
+                              ? "bg-brand-600 text-white shadow-sm"
+                              : "text-slate-700 hover:bg-white hover:text-slate-900",
                           )}
                           aria-current={active ? "page" : undefined}
                         >
                           <Icon
                             className={clsx(
                               "size-4 shrink-0",
-                              active ? "text-brand-300" : "text-slate-400 group-hover:text-white",
+                              active ? "text-white" : "text-slate-500 group-hover:text-brand-600",
                             )}
                             aria-hidden
                           />
@@ -123,27 +120,27 @@ export function Sidebar() {
                         aria-controls={panelId}
                         className={clsx(
                           "group flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors",
-                          active ? "text-white" : "text-slate-300 hover:bg-slate-800 hover:text-white",
+                          active ? "text-slate-900" : "text-slate-700 hover:bg-white hover:text-slate-900",
                         )}
                       >
                         <Icon
                           className={clsx(
                             "size-4 shrink-0",
-                            active ? "text-brand-300" : "text-slate-400 group-hover:text-white",
+                            active ? "text-brand-600" : "text-slate-500 group-hover:text-brand-600",
                           )}
                           aria-hidden
                         />
                         <span className="flex-1">{item.label}</span>
                         <ChevronRight
                           className={clsx(
-                            "size-4 shrink-0 text-slate-500 transition-transform duration-200",
+                            "size-4 shrink-0 text-slate-400 transition-transform duration-200",
                             open && "rotate-90",
                           )}
                           aria-hidden
                         />
                       </button>
                       {open && (
-                        <ul id={panelId} className="mb-1 ml-5 mt-1 space-y-1 border-l border-slate-700/70 pl-3">
+                        <ul id={panelId} className="mb-1 ml-5 mt-1 space-y-1 border-l border-slate-300 pl-3">
                           {item.children.map((child) => {
                             // A child that points at the parent's own page ("All Calls") is active only on that exact page.
                             const childActive = child.href === item.href ? pathname === child.href : isActive(pathname, child.href);
@@ -155,8 +152,8 @@ export function Sidebar() {
                                   className={clsx(
                                     "block rounded-lg px-3 py-1.5 text-sm transition-colors",
                                     childActive
-                                      ? "bg-brand-500/15 font-medium text-brand-300"
-                                      : "text-slate-400 hover:bg-slate-800 hover:text-white",
+                                      ? "bg-white font-medium text-brand-700 shadow-sm ring-1 ring-inset ring-slate-200"
+                                      : "text-slate-600 hover:bg-white hover:text-slate-900",
                                   )}
                                   aria-current={childActive ? "page" : undefined}
                                 >

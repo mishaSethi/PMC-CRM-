@@ -1,11 +1,13 @@
 import clsx from "clsx";
-import { ArrowDownLeft, ArrowUpRight, PhoneCall, PhoneMissed } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, MapPin, PhoneCall, PhoneMissed } from "lucide-react";
 import Link from "next/link";
 import { inputClass, buttonClass } from "@/components/ui/styles";
 import type { CurrentUser } from "@/lib/auth/dal";
+import { todayIn } from "@/lib/dates";
 import { formatDateTime } from "@/lib/format";
-import { callStats, listCalls, listPhoneLineNames, OUTCOMES, PAGE_SIZE, PERIODS, type CallFilters } from "@/modules/calls/service";
+import { callStats, listCalls, listPhoneLineNames, OUTCOMES, PAGE_SIZE, periodLabel, periodParams, type CallFilters } from "@/modules/calls/service";
 import type { Scope } from "@/lib/rbac/permissions";
+import { DateRangePicker } from "./date-range-picker";
 import { RecordingPlayer } from "./recording-player";
 
 const OUTCOME_STYLE: Record<string, string> = {
@@ -59,14 +61,16 @@ type Props = {
   scope: Scope;
   filters: CallFilters;
   timeZone: string;
-  basePath: "/leads" | "/calls/missed";
+  basePath: "/leads" | "/calls" | "/calls/missed";
   /** Missed Calls page: the outcome is fixed and not offered as a filter. */
   fixedOutcome?: "missed";
+  /** All Calls page: the call analysis, shown under the filters in place of the summary tiles. */
+  insights?: React.ReactNode;
 };
 
-export async function CallsView({ user, scope, filters, timeZone, basePath, fixedOutcome }: Props) {
+export async function CallsView({ user, scope, filters, timeZone, basePath, fixedOutcome, insights }: Props) {
   const [stats, { rows, total }, lines] = await Promise.all([
-    callStats(user, scope, filters, timeZone),
+    insights ? null : callStats(user, scope, filters, timeZone),
     listCalls(user, scope, filters, timeZone),
     listPhoneLineNames(),
   ]);
@@ -75,7 +79,7 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
   const query = (extra: Partial<Record<string, string | number | undefined>>) => {
     const p = new URLSearchParams();
     const base = {
-      period: filters.period,
+      ...periodParams(filters),
       direction: filters.direction,
       outcome: fixedOutcome ? undefined : filters.outcome,
       recording: filters.recording === undefined ? undefined : filters.recording ? "yes" : "no",
@@ -89,6 +93,7 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
 
   return (
     <div className="space-y-6">
+      {stats && (
       <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
         <Stat label="Total calls" value={stats.total} />
         <Stat label="Incoming" value={stats.inbound} />
@@ -97,22 +102,14 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
         <Stat label="Missed" value={stats.missed} tone="rose" />
         <Stat label="With recording" value={stats.withRecording} />
       </div>
+      )}
 
       <form method="get" action={basePath} className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <label className="min-w-56 flex-1">
           <span className="block text-xs font-medium text-slate-600">Search number or name</span>
           <input name="q" defaultValue={filters.q} placeholder="e.g. 07700 900123" className={clsx(inputClass, "mt-1")} />
         </label>
-        <label>
-          <span className="block text-xs font-medium text-slate-600">Period</span>
-          <select name="period" defaultValue={filters.period} className={clsx(inputClass, "mt-1")}>
-            {Object.entries(PERIODS).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </label>
+        <DateRangePicker value={periodParams(filters)} label={periodLabel(filters)} today={todayIn(timeZone)} />
         <label>
           <span className="block text-xs font-medium text-slate-600">Direction</span>
           <select name="direction" defaultValue={filters.direction ?? ""} className={clsx(inputClass, "mt-1")}>
@@ -161,6 +158,8 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
         </Link>
       </form>
 
+      {insights}
+
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         {rows.length === 0 ? (
           <div className="flex flex-col items-center px-6 py-14 text-center">
@@ -185,6 +184,7 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                   <th className="px-4 py-3">Result</th>
                   <th className="px-4 py-3">Duration</th>
                   <th className="px-4 py-3">Handled by</th>
+                  <th className="px-4 py-3">Location</th>
                   <th className="px-4 py-3">Recording</th>
                 </tr>
               </thead>
@@ -211,9 +211,16 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                       <span className={clsx("rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset", OUTCOME_STYLE[c.outcome])}>{OUTCOMES[c.outcome]}</span>
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-700">{duration(c.durationSec)}</td>
-                    <td className="px-4 py-3 text-slate-700">
-                      {c.xelionUserName ?? "—"}
-                      {c.phoneLineName && <p className="text-xs text-slate-500">{c.phoneLineName}</p>}
+                    <td className="px-4 py-3 text-slate-700">{c.xelionUserName ?? <span className="text-slate-400">—</span>}</td>
+                    <td className="whitespace-nowrap px-4 py-3">
+                      {c.phoneLineName ? (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                          <MapPin className="size-3 text-slate-400" aria-hidden />
+                          {c.phoneLineName}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
                     </td>
                     <td className="px-4 py-3">{c.recordingAvailable ? <RecordingPlayer callId={c.id} /> : <span className="text-xs text-slate-400">None</span>}</td>
                   </tr>
