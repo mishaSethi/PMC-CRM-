@@ -96,8 +96,17 @@ export async function PatientDialog({ sembleId, user, timeZone, closeHref }: { s
           </dl>
         </Section>
 
-        <BookingList title="Upcoming bookings" rows={upcoming} timeZone={timeZone} empty="No upcoming bookings." />
-        <BookingList title="Recent past bookings" rows={recent} timeZone={timeZone} empty="No past bookings." />
+        <BookingList title="Upcoming bookings" rows={upcoming.slice(0, RECENT_BOOKINGS)} timeZone={timeZone} empty="No upcoming bookings." />
+        <BookingList title="Recent past bookings" rows={recent.slice(0, RECENT_BOOKINGS)} timeZone={timeZone} empty="No past bookings." />
+        {stats.total + stats.cancelled > Math.min(upcoming.length, RECENT_BOOKINGS) + Math.min(recent.length, RECENT_BOOKINGS) && (
+          <Link
+            href={`/semble/bookings?patient=${encodeURIComponent(p.sembleId)}&period=all&state=all`}
+            className="-mt-2 inline-flex items-center gap-1.5 text-sm font-medium text-brand-700 hover:text-brand-800 hover:underline"
+          >
+            <CalendarCheck className="size-4" aria-hidden />
+            See all {(stats.total + stats.cancelled).toLocaleString("en-GB")} bookings for this patient
+          </Link>
+        )}
 
         {/* Calls */}
         {calls && (
@@ -208,6 +217,9 @@ function Line({ label, children }: { label: string; children: ReactNode }) {
     </div>
   );
 }
+
+/** How many upcoming / past bookings the popup shows; the rest are on the bookings page. */
+const RECENT_BOOKINGS = 3;
 
 function BookingList({ title, rows, timeZone, empty }: { title: string; rows: PatientDetail["upcoming"]; timeZone: string; empty: string }) {
   return (

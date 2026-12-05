@@ -1,0 +1,3 @@
+CREATE INDEX "calls_from_tail_idx" ON "calls" USING btree (right(regexp_replace(coalesce("from_number", ''), '[^0-9]', '', 'g'), 10));--> statement-breakpoint
+CREATE INDEX "calls_to_tail_idx" ON "calls" USING btree (right(regexp_replace(coalesce("to_number", ''), '[^0-9]', '', 'g'), 10));--> statement-breakpoint
+CREATE INDEX "semble_patients_phones_idx" ON "semble_patients" USING gin (string_to_array("phone_search", ' '));

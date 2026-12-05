@@ -36,7 +36,7 @@ export async function verifyCallBookings(since: Date | null = null): Promise<Ver
   const started = Date.now();
   const window = `${BOOKING_WINDOW_DAYS} days`;
   const customer = normalise(sql`case when c.direction = 'inbound' then c.from_number else c.to_number end`);
-  const clinicSide = normalise(sql`case when c.direction = 'inbound' then c.to_number else c.from_number end`);
+  const clinicSideRaw = sql`case when c.direction = 'inbound' then c.to_number else c.from_number end`;
 
   const result = await getDb().transaction(async (tx) => {
     const { rows } = await tx.execute(sql`
@@ -47,14 +47,17 @@ export async function verifyCallBookings(since: Date | null = null): Promise<Ver
           and (${since}::timestamptz is null or c.started_at >= ${since}::timestamptz)
       ),
       -- The clinic's own numbers (the number patients ring, the caller ID we show) are never a patient.
+      -- (Distinct raw numbers first, so the regex runs on a handful of values, not on every call.)
       clinic as (
-        select distinct ${clinicSide} as phone from calls c where c.direction in ('inbound', 'outbound')
+        select distinct ${normalise(sql`n`)} as phone
+        from (select distinct ${clinicSideRaw} as n from calls c where c.direction in ('inbound', 'outbound')) s
       ),
       wanted as (
         select distinct phone from cand
         where length(phone) >= 9 and phone not in (select phone from clinic where phone <> '')
       ),
       -- Semble patients per number, keeping only numbers on a few patients.
+      -- (A hash join: wanted can hold tens of thousands of numbers on a full check.)
       pm as (
         select ph as phone, array_agg(p.semble_id) as patients
         from semble_patients p, unnest(string_to_array(p.phone_search, ' ')) as ph

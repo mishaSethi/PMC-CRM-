@@ -96,6 +96,10 @@ export const calls = pgTable(
     index("calls_from_name_trgm_idx").using("gin", t.fromName.op("gin_trgm_ops")),
     index("calls_to_name_trgm_idx").using("gin", t.toName.op("gin_trgm_ops")),
     index("calls_xelion_user_name_trgm_idx").using("gin", t.xelionUserName.op("gin_trgm_ops")),
+    // Calls with a Semble patient (patient popup): last 10 digits of each number.
+    // Must match the expression in getPatientDetail() exactly.
+    index("calls_from_tail_idx").on(sql`right(regexp_replace(coalesce(${t.fromNumber}, ''), '[^0-9]', '', 'g'), 10)`),
+    index("calls_to_tail_idx").on(sql`right(regexp_replace(coalesce(${t.toNumber}, ''), '[^0-9]', '', 'g'), 10)`),
   ],
 );
 

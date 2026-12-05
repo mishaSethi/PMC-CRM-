@@ -271,8 +271,9 @@ async function clinicNumberKeys(): Promise<string[]> {
   "use cache";
   cacheLife("hours");
   const { rows } = await getDb().execute(sql`
-    select distinct regexp_replace(regexp_replace(coalesce(case when direction = 'inbound' then to_number else from_number end, ''), '\\D', '', 'g'), '^(44|0+)', '') as phone
-    from calls
+    select distinct regexp_replace(regexp_replace(coalesce(n, ''), '\\D', '', 'g'), '^(44|0+)', '') as phone
+    -- the few distinct raw numbers first, so the regex runs on a handful of values, not on every call
+    from (select distinct case when direction = 'inbound' then to_number else from_number end as n from calls) s
   `);
   return rows.map((r) => String(r.phone)).filter(Boolean);
 }
@@ -295,7 +296,9 @@ export async function semblePatientsForCalls(rows: Pick<CallRow, "id" | "directi
   const { rows: found } = await getDb().execute(sql`
     select ph as phone, p.semble_id as id, coalesce(nullif(p.full_name, ''), trim(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, '')), 'Unnamed patient') as name
     from semble_patients p, unnest(string_to_array(p.phone_search, ' ')) as ph
-    where ph = any(string_to_array(${phones.join(",")}, ','))
+    -- && uses the semble_patients_phones_idx index; = any keeps only the matching number
+    where string_to_array(p.phone_search, ' ') && string_to_array(${phones.join(",")}, ',')
+      and ph = any(string_to_array(${phones.join(",")}, ','))
     order by p.last_name, p.first_name
   `);
   const byPhone = new Map<string, CallPatient[]>();

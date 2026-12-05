@@ -71,6 +71,13 @@
       "when": 1796465708634,
       "tag": "0009_call_booking_matches",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796466943738,
+      "tag": "0010_phone_lookup_indexes",
+      "breakpoints": true
     }
   ]
 }
