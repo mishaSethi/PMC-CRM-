@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
-import { AccessDenied, PanelSkeleton, SettingsPanel } from "@/components/settings/panel";
+import { AccessDenied, SettingsPanelSkeleton, SettingsPanel } from "@/components/settings/panel";
 import { can, requireUser } from "@/lib/auth/dal";
 import { formatDateTime } from "@/lib/format";
 import { ukNumber } from "@/lib/phone";
@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "User Management" };
 
 export default function UserManagementPage() {
   return (
-    <Suspense fallback={<PanelSkeleton rows={10} />}>
+    <Suspense fallback={<SettingsPanelSkeleton rows={10} />}>
       <Directory />
     </Suspense>
   );

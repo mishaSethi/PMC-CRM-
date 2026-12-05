@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ConfirmAction } from "@/components/settings/confirm-dialog";
-import { AccessDenied, InfoRow, PanelSkeleton, SettingsPanel } from "@/components/settings/panel";
+import { AccessDenied, InfoRow, SettingsPanelSkeleton, SettingsPanel } from "@/components/settings/panel";
 import { Pill, SettingsTable, cellClass, firstCellClass } from "@/components/settings/table";
 import { can, requireUser } from "@/lib/auth/dal";
 import { accountHref, queryValue } from "@/modules/access/rules";
@@ -16,7 +16,7 @@ export const metadata: Metadata = { title: "Team" };
 
 export default function TeamPage({ searchParams }: PageProps<"/settings/teams/view">) {
   return (
-    <Suspense fallback={<PanelSkeleton rows={6} />}>
+    <Suspense fallback={<SettingsPanelSkeleton rows={6} />}>
       <Team searchParams={searchParams} />
     </Suspense>
   );

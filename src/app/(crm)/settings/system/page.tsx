@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { AccessDenied, PanelSkeleton, SettingsPanel } from "@/components/settings/panel";
+import { AccessDenied, SettingsPanelSkeleton, SettingsPanel } from "@/components/settings/panel";
 import { can, requireUser } from "@/lib/auth/dal";
 import { getEnv } from "@/lib/env";
 import { getProcessors, getSettings } from "@/modules/settings/service";
@@ -17,7 +17,7 @@ const STATUS_LABEL: Record<string, string> = {
 
 export default function SystemPreferencesPage() {
   return (
-    <Suspense fallback={<PanelSkeleton rows={6} />}>
+    <Suspense fallback={<SettingsPanelSkeleton rows={6} />}>
       <SystemSection />
     </Suspense>
   );

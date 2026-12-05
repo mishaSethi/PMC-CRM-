@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { PanelSkeleton } from "@/components/settings/panel";
+import { SettingsPanelSkeleton } from "@/components/settings/panel";
 import { requireUser } from "@/lib/auth/dal";
 import { getNotificationPrefs } from "@/modules/account/service";
 import { notificationTypesFor } from "@/modules/preferences/notifications";
@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: "Notifications" };
 
 export default function NotificationsPage() {
   return (
-    <Suspense fallback={<PanelSkeleton rows={5} />}>
+    <Suspense fallback={<SettingsPanelSkeleton rows={5} />}>
       <NotificationsSection />
     </Suspense>
   );

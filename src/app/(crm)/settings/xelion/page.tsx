@@ -2,7 +2,7 @@ import clsx from "clsx";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
-import { AccessDenied, PanelSkeleton, SettingsPanel } from "@/components/settings/panel";
+import { AccessDenied, SettingsPanelSkeleton, SettingsPanel } from "@/components/settings/panel";
 import { can, requireUser } from "@/lib/auth/dal";
 import { formatDateTime } from "@/lib/format";
 import { getSettings } from "@/modules/settings/service";
@@ -15,7 +15,7 @@ export const metadata: Metadata = { title: "Xelion integration" };
 
 export default function XelionSettingsPage({ searchParams }: PageProps<"/settings/xelion">) {
   return (
-    <Suspense fallback={<PanelSkeleton rows={8} />}>
+    <Suspense fallback={<SettingsPanelSkeleton rows={8} />}>
       <XelionSection searchParams={searchParams} />
     </Suspense>
   );

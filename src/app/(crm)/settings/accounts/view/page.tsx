@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ConfirmAction } from "@/components/settings/confirm-dialog";
-import { AccessDenied, InfoRow, PanelSkeleton, SettingsPanel } from "@/components/settings/panel";
+import { AccessDenied, InfoRow, SettingsPanelSkeleton, SettingsPanel } from "@/components/settings/panel";
 import { Pill } from "@/components/settings/table";
 import { can, requireUser } from "@/lib/auth/dal";
 import { formatDateTime } from "@/lib/format";
@@ -18,7 +18,7 @@ export const metadata: Metadata = { title: "User" };
 
 export default function AccountPage({ searchParams }: PageProps<"/settings/accounts/view">) {
   return (
-    <Suspense fallback={<PanelSkeleton rows={6} />}>
+    <Suspense fallback={<SettingsPanelSkeleton rows={6} />}>
       <Account searchParams={searchParams} />
     </Suspense>
   );

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ConfirmAction } from "@/components/settings/confirm-dialog";
-import { AccessDenied, PanelSkeleton, SettingsPanel } from "@/components/settings/panel";
+import { AccessDenied, SettingsPanelSkeleton, SettingsPanel } from "@/components/settings/panel";
 import { Pill } from "@/components/settings/table";
 import { can, requireUser } from "@/lib/auth/dal";
 import { deleteRoleAction } from "@/modules/access/role-actions";
@@ -16,7 +16,7 @@ export const metadata: Metadata = { title: "Role" };
 
 export default function RolePage({ searchParams }: PageProps<"/settings/roles/view">) {
   return (
-    <Suspense fallback={<PanelSkeleton rows={8} />}>
+    <Suspense fallback={<SettingsPanelSkeleton rows={8} />}>
       <Role searchParams={searchParams} />
     </Suspense>
   );

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { AccessDenied, PanelSkeleton } from "@/components/settings/panel";
+import { AccessDenied, SettingsPanelSkeleton } from "@/components/settings/panel";
 import { can, requireUser } from "@/lib/auth/dal";
 import { holdsAll } from "@/modules/access/rules";
 import { listRoles } from "@/modules/access/service";
@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: "New role" };
 
 export default function NewRolePage() {
   return (
-    <Suspense fallback={<PanelSkeleton rows={3} />}>
+    <Suspense fallback={<SettingsPanelSkeleton rows={3} />}>
       <NewRole />
     </Suspense>
   );

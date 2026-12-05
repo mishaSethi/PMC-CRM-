@@ -1,7 +1,7 @@
 import { Info, Search } from "lucide-react";
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { AccessDenied, PanelSkeleton, SettingsPanel } from "@/components/settings/panel";
+import { AccessDenied, SettingsPanelSkeleton, SettingsPanel } from "@/components/settings/panel";
 import { SettingsTable } from "@/components/settings/table";
 import { buttonClass, inputClass } from "@/components/ui/styles";
 import { can, requireUser } from "@/lib/auth/dal";
@@ -22,7 +22,7 @@ const CATEGORIES = ["All items", "Leads", "Callbacks", "Missed opportunities"];
 
 export default function RecycleBinPage() {
   return (
-    <Suspense fallback={<PanelSkeleton rows={4} />}>
+    <Suspense fallback={<SettingsPanelSkeleton rows={4} />}>
       <RecycleBin />
     </Suspense>
   );

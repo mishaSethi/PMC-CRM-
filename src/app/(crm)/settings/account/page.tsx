@@ -2,7 +2,7 @@ import { KeyRound, UserRound } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { InfoRow, PanelSkeleton, SettingsPanel } from "@/components/settings/panel";
+import { InfoRow, SettingsPanelSkeleton, SettingsPanel } from "@/components/settings/panel";
 import { buttonClass } from "@/components/ui/styles";
 import { requireUser } from "@/lib/auth/dal";
 import { formatDate, formatDateTime } from "@/lib/format";
@@ -28,7 +28,7 @@ const MODULE_LABELS: Record<string, string> = {
 
 export default function AccountPage() {
   return (
-    <Suspense fallback={<PanelSkeleton rows={5} />}>
+    <Suspense fallback={<SettingsPanelSkeleton rows={5} />}>
       <AccountSection />
     </Suspense>
   );

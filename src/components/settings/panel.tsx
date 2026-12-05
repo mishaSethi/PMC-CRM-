@@ -38,6 +38,24 @@ export function SettingsPanel({
 
 export function PanelSkeleton({ rows = 3 }: { rows?: number }) {
   return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm" aria-hidden>
+      <div className="h-5 w-40 animate-pulse rounded bg-slate-200" />
+      <div className="mt-2 h-4 w-64 animate-pulse rounded bg-slate-100" />
+      <div className="mt-6 space-y-4">
+        {Array.from({ length: rows }, (_, i) => (
+          <div key={i} className="h-9 animate-pulse rounded-lg bg-slate-100" />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Loading placeholder shaped like a SettingsPanel (title on the left, card on
+ * the right), for Settings pages. Other pages use PanelSkeleton.
+ */
+export function SettingsPanelSkeleton({ rows = 3 }: { rows?: number }) {
+  return (
     <div className={SETTINGS_COLUMNS} aria-hidden>
       <div className="space-y-2 lg:pt-1">
         <div className="h-5 w-36 animate-pulse rounded bg-slate-200" />

@@ -2,7 +2,7 @@ import clsx from "clsx";
 import { LogOut, Monitor, Smartphone } from "lucide-react";
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { PanelSkeleton, SettingsPanel } from "@/components/settings/panel";
+import { SettingsPanelSkeleton, SettingsPanel } from "@/components/settings/panel";
 import { buttonClass } from "@/components/ui/styles";
 import { requireUser } from "@/lib/auth/dal";
 import { MAX_FAILED_LOGINS, LOCKOUT_MINUTES, SESSION_IDLE_TIMEOUT_SECONDS, SESSION_MAX_AGE_SECONDS } from "@/lib/auth/tokens";
@@ -25,7 +25,7 @@ const ACTIVITY_LABELS: Record<string, string> = {
 
 export default function SecurityPage() {
   return (
-    <Suspense fallback={<PanelSkeleton rows={4} />}>
+    <Suspense fallback={<SettingsPanelSkeleton rows={4} />}>
       <SecuritySection />
     </Suspense>
   );

@@ -2,7 +2,7 @@ import { Plus } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { AccessDenied, PanelSkeleton, SettingsActions, SettingsPanel } from "@/components/settings/panel";
+import { AccessDenied, SettingsPanelSkeleton, SettingsActions, SettingsPanel } from "@/components/settings/panel";
 import { Pill, SettingsTable, cellClass, firstCellClass } from "@/components/settings/table";
 import { buttonClass } from "@/components/ui/styles";
 import { can, requireUser } from "@/lib/auth/dal";
@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "Teams" };
 
 export default function TeamsPage() {
   return (
-    <Suspense fallback={<PanelSkeleton rows={5} />}>
+    <Suspense fallback={<SettingsPanelSkeleton rows={5} />}>
       <Teams />
     </Suspense>
   );

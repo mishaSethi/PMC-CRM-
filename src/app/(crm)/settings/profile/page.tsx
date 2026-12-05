@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { PanelSkeleton } from "@/components/settings/panel";
+import { SettingsPanelSkeleton } from "@/components/settings/panel";
 import { can, requireUser, toUserView } from "@/lib/auth/dal";
 import { ProfileForms } from "./profile-forms";
 
@@ -8,7 +8,7 @@ export const metadata: Metadata = { title: "Profile information" };
 
 export default function ProfilePage() {
   return (
-    <Suspense fallback={<PanelSkeleton rows={4} />}>
+    <Suspense fallback={<SettingsPanelSkeleton rows={4} />}>
       <ProfileSection />
     </Suspense>
   );

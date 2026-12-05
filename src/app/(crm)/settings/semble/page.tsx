@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { io } from "next/cache";
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
-import { AccessDenied, PanelSkeleton, SettingsPanel } from "@/components/settings/panel";
+import { AccessDenied, SettingsPanelSkeleton, SettingsPanel } from "@/components/settings/panel";
 import { can, requireUser } from "@/lib/auth/dal";
 import { formatDateTime } from "@/lib/format";
 import { getSembleDashboard, parseLogFilters } from "@/modules/semble/service";
@@ -16,7 +16,7 @@ export const metadata: Metadata = { title: "Semble integration" };
 
 export default function SembleSettingsPage({ searchParams }: PageProps<"/settings/semble">) {
   return (
-    <Suspense fallback={<PanelSkeleton rows={8} />}>
+    <Suspense fallback={<SettingsPanelSkeleton rows={8} />}>
       <SembleSection searchParams={searchParams} />
     </Suspense>
   );
