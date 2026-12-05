@@ -118,6 +118,13 @@ body {
   :where(.dark) [class~="bg-white/80"] {
     background-color: color-mix(in oklab, var(--surface) 80%, transparent);
   }
+  /* In dark mode, hover-to-white (sidebar items, settings tiles) becomes a soft highlight a step above the sidebar. */
+  @media (hover: hover) {
+    :where(.dark) [class~="hover:bg-white"]:hover,
+    :where(.dark) .group:hover [class~="group-hover:bg-white"] {
+      background-color: var(--color-slate-200);
+    }
+  }
   :where(.dark) .ring-white {
     --tw-ring-color: var(--surface);
   }
