@@ -18,9 +18,10 @@ function Logo({ compact = false }: { compact?: boolean }) {
   return (
     <Link
       href="/dashboard"
-      className="group block rounded-lg dark:bg-[#fff] dark:px-2.5 dark:py-1.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-400"
+      className="group block rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-400"
       aria-label="Private Medical Clinic CRM – go to dashboard"
     >
+      {/* Dark mode uses a light-coloured copy of the logo (public/brand/pmc-logo-dark.png). */}
       <Image
         src="/brand/pmc-logo-transparent.png"
         alt="Private Medical Clinic"
@@ -28,7 +29,15 @@ function Logo({ compact = false }: { compact?: boolean }) {
         height={376}
         unoptimized
         priority
-        className={compact ? "h-7 w-auto" : "h-auto w-full max-w-[190px]"}
+        className={`dark:hidden ${compact ? "h-7 w-auto" : "h-auto w-full max-w-[190px]"}`}
+      />
+      <Image
+        src="/brand/pmc-logo-dark.png"
+        alt="Private Medical Clinic"
+        width={1899}
+        height={376}
+        unoptimized
+        className={`hidden dark:block ${compact ? "h-7 w-auto" : "h-auto w-full max-w-[190px]"}`}
       />
     </Link>
   );

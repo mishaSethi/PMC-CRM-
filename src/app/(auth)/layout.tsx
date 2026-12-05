@@ -29,8 +29,9 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
 
       <main className="flex flex-1 items-center justify-center px-6 py-12">
         <div className="w-full max-w-sm">
-          <div className="mb-10 dark:inline-block dark:rounded-xl dark:bg-[#fff] dark:px-3 dark:py-2">
-            <Image src="/brand/pmc-logo-transparent.png" alt="Private Medical Clinic" width={1899} height={376} unoptimized priority className="h-auto w-[200px]" />
+          <div className="mb-10">
+            <Image src="/brand/pmc-logo-transparent.png" alt="Private Medical Clinic" width={1899} height={376} unoptimized priority className="h-auto w-[200px] dark:hidden" />
+            <Image src="/brand/pmc-logo-dark.png" alt="Private Medical Clinic" width={1899} height={376} unoptimized className="hidden h-auto w-[200px] dark:block" />
           </div>
           {children}
         </div>
