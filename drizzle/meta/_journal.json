@@ -78,6 +78,20 @@
       "when": 1796466943738,
       "tag": "0010_phone_lookup_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796473021799,
+      "tag": "0011_services",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796473413067,
+      "tag": "0012_service_items",
+      "breakpoints": true
     }
   ]
 }

@@ -18,8 +18,9 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { ActivityChart } from "@/components/dashboard/activity-chart";
+import { PageLoader } from "@/components/ui/page-loader";
 import { AutoRefresh } from "@/components/ui/auto-refresh";
-import { requireUser } from "@/lib/auth/dal";
+import { can, requireUser } from "@/lib/auth/dal";
 import { getEnv } from "@/lib/env";
 import { formatDateTime } from "@/lib/format";
 import { callsScope } from "@/modules/calls/service";
@@ -31,14 +32,14 @@ export const metadata: Metadata = { title: "Dashboard" };
 
 /* ---------- summary cards ---------- */
 
-type SummaryKey = "total" | "answered" | "missed";
+type SummaryKey = "total" | "answered" | "missed" | "booked";
 const SUMMARY: { label: string; icon: LucideIcon; key?: SummaryKey; href?: string; awaiting?: string }[] = [
   { label: "Total calls", icon: PhoneCall, key: "total", href: "/leads" },
   { label: "Answered calls", icon: PhoneIncoming, key: "answered", href: "/leads?direction=inbound&outcome=answered" },
   { label: "Missed calls", icon: PhoneMissed, key: "missed", href: "/calls/missed" },
   { label: "Irrelevant calls", icon: PhoneOff, awaiting: "Needs AI call analysis" },
   { label: "Priority opportunities", icon: Target, awaiting: "Needs AI call analysis" },
-  { label: "Appointments booked", icon: CalendarCheck, awaiting: "Needs Semble" },
+  { label: "Appointments booked", icon: CalendarCheck, key: "booked", href: "/calls" },
 ];
 
 function SummaryCard({ label, icon: Icon, value, note, href }: { label: string; icon: LucideIcon; value?: number; note: string; href?: string }) {
@@ -256,11 +257,19 @@ async function LiveFigures({ searchParams }: { searchParams: PageProps<"/dashboa
   const range: Range = parseRange(sp.range);
   const r = RANGES[range];
   const { summary, activity, locations, staff, missed } = await getDashboardFigures(user.id, scope, range, tz);
-  const values: Record<SummaryKey, number> = { total: summary.total, answered: summary.answered, missed: summary.missed };
+  // Bookings come from Semble, so only users who may see Semble data get the figure.
+  const seesBookings = can(user, "semble.read");
+  const values: Record<SummaryKey, number | undefined> = {
+    total: summary.total,
+    answered: summary.answered,
+    missed: summary.missed,
+    booked: seesBookings ? summary.booked : undefined,
+  };
   const notes: Record<SummaryKey, string> = {
     total: `${fmt(summary.incoming)} in · ${fmt(summary.outgoing)} out`,
     answered: `${pct(summary.answered, summary.incoming)} of incoming`,
     missed: `${pct(summary.missed, summary.incoming)} of incoming`,
+    booked: seesBookings ? `${pct(summary.booked, summary.total)} of calls` : "No access to Semble",
   };
   const maxLoc = Math.max(1, ...locations.map((l) => l.incoming));
 
@@ -291,7 +300,7 @@ async function LiveFigures({ searchParams }: { searchParams: PageProps<"/dashboa
             key={s.label}
             label={s.label}
             icon={s.icon}
-            href={s.href}
+            href={s.key === "booked" && !seesBookings ? undefined : s.href}
             value={s.key ? values[s.key] : undefined}
             note={s.key ? notes[s.key] : (s.awaiting ?? "")}
           />
@@ -391,7 +400,7 @@ export default function DashboardPage(props: PageProps<"/dashboard">) {
         <Greeting />
       </Suspense>
 
-      <Suspense fallback={<div className="mb-8 h-96 animate-pulse rounded-2xl bg-slate-100" />}>
+      <Suspense fallback={<PageLoader />}>
         <LiveFigures searchParams={props.searchParams} />
       </Suspense>
 

@@ -3,10 +3,11 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { CallsView } from "@/components/calls/calls-view";
 import { PageHeader } from "@/components/page-header";
-import { AccessDenied, PanelSkeleton } from "@/components/settings/panel";
+import { AccessDenied } from "@/components/settings/panel";
 import { requireUser } from "@/lib/auth/dal";
 import { callsScope, parseCallFilters } from "@/modules/calls/service";
 import { getSettings } from "@/modules/settings/service";
+import { PageLoader } from "@/components/ui/page-loader";
 
 export const metadata: Metadata = { title: "All Calls" };
 
@@ -19,7 +20,7 @@ export default function AllCallsPage({ searchParams }: PageProps<"/calls">) {
         description="All calls from Xelion – who called, which clinic number and line, the result and the recording. Recordings play straight from Xelion and are not stored in the CRM."
         icon={PhoneCall}
       />
-      <Suspense fallback={<PanelSkeleton rows={8} />}>
+      <Suspense fallback={<PageLoader />}>
         <AllCallsSection searchParams={searchParams} />
       </Suspense>
     </>

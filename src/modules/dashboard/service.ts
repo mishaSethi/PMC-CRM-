@@ -50,6 +50,8 @@ export async function getSummary(user: UserRef, scope: Scope, range: Range, tz: 
       count(*) filter (where direction = 'inbound' and outcome = 'voicemail') as voicemail,
       count(*) filter (where recording_available) as with_recording,
       count(distinct from_number) filter (where direction = 'inbound') as unique_callers,
+      -- calls followed by a confirmed Semble booking (matched by the worker, see call_booking_matches)
+      count(*) filter (where exists (select 1 from call_booking_matches m where m.call_id = calls.id)) as booked,
       count(*) filter (where started_at >= date_trunc('day', now() at time zone ${tz}) at time zone ${tz}) as today
     from calls
     where started_at >= ${rangeStart(range, tz)} and ${scopeSql(user, scope)}
@@ -64,6 +66,7 @@ export async function getSummary(user: UserRef, scope: Scope, range: Range, tz: 
     voicemail: int(r.voicemail),
     withRecording: int(r.with_recording),
     uniqueCallers: int(r.unique_callers),
+    booked: int(r.booked),
     today: int(r.today),
   };
 }

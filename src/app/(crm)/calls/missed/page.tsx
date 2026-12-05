@@ -3,10 +3,11 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { CallsView } from "@/components/calls/calls-view";
 import { PageHeader } from "@/components/page-header";
-import { AccessDenied, PanelSkeleton } from "@/components/settings/panel";
+import { AccessDenied } from "@/components/settings/panel";
 import { requireUser } from "@/lib/auth/dal";
 import { callsScope, parseCallFilters } from "@/modules/calls/service";
 import { getSettings } from "@/modules/settings/service";
+import { PageLoader } from "@/components/ui/page-loader";
 
 export const metadata: Metadata = { title: "Missed Calls" };
 
@@ -18,7 +19,7 @@ export default function MissedCallsPage({ searchParams }: PageProps<"/calls/miss
         description="Incoming calls that Xelion recorded as not answered. Callback tracking will be added in the next step."
         icon={PhoneMissed}
       />
-      <Suspense fallback={<PanelSkeleton rows={8} />}>
+      <Suspense fallback={<PageLoader />}>
         <MissedSection searchParams={searchParams} />
       </Suspense>
     </>

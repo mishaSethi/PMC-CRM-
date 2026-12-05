@@ -4,23 +4,23 @@ import { useState } from "react";
 import type { ActivityPoint } from "@/modules/dashboard/service";
 
 /**
- * Incoming calls per day/week/month, stacked by result. Plain HTML columns:
- * one rounded column per period, a soft highlight band on hover, and a compact
- * navy tooltip above the plot. A table view is always available.
+ * Incoming calls per day/week/month as simple single-colour bars, with a faint
+ * dashed line at the average. The current (unfinished) period is a lighter bar.
+ * Hovering a bar shows the answered / missed / voicemail breakdown; a table
+ * view is always available.
+ *
+ * The bar colour comes from --chart-incoming (globals.css), which has its own
+ * validated value in dark mode.
  */
 
-const SERIES = [
-  { key: "answered", label: "Answered", color: "#2d5de0" },
-  { key: "missed", label: "Missed", color: "#f6a06f" },
-  { key: "voicemail", label: "Voicemail", color: "#a3adc2" },
-] as const;
-
 const fmt = (n: number) => n.toLocaleString("en-GB");
+const H = 240; // plot height in px
 
+/** Top of the y axis: two round steps that just clear the highest value. */
 function niceMax(v: number): number {
-  if (v <= 0) return 4;
-  const pow = 10 ** Math.floor(Math.log10(v));
-  const step = [1, 2, 2.5, 5, 10].find((s) => s * pow * 2 >= v)! * pow;
+  if (v <= 2) return 2;
+  const pow = 10 ** Math.floor(Math.log10(v / 2));
+  const step = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((s) => s * pow * 2 >= v)! * pow;
   return step * 2;
 }
 
@@ -31,150 +31,185 @@ function label(key: string, unit: "day" | "week" | "month", long = false): strin
   return unit === "week" ? `w/c ${day}` : day;
 }
 
+const CURRENT = { day: "Today", week: "This week", month: "This month" } as const;
+
 export function ActivityChart({ data, unit }: { data: ActivityPoint[]; unit: "day" | "week" | "month" }) {
   const [hover, setHover] = useState<number | null>(null);
-  const totals = data.map((d) => d.answered + d.missed + d.voicemail);
-  const max = niceMax(Math.max(0, ...totals));
+  const rows = data.map((d) => ({ ...d, incoming: d.answered + d.missed + d.voicemail }));
+  const n = rows.length;
+  const max = niceMax(Math.max(0, ...rows.map((r) => r.incoming)));
   const ticks = [0, max / 2, max];
-  const labelEvery = data.length > 20 ? 5 : data.length > 10 ? 3 : data.length > 7 ? 2 : 1;
-  const active = hover !== null ? data[hover] : null;
-  const answerRate = (d: ActivityPoint) => {
-    const t = d.answered + d.missed + d.voicemail;
-    return t > 0 ? `${Math.round((d.answered / t) * 100)}% answered` : "No calls";
-  };
+  const pct = (v: number) => (v / max) * 100;
+
+  // Headline figures use complete periods only (the current one is still filling up).
+  const complete = n > 1 ? rows.slice(0, -1) : rows;
+  const avg = complete.length ? Math.round(complete.reduce((s, r) => s + r.incoming, 0) / complete.length) : 0;
+  const busiest = complete.reduce<(typeof rows)[number] | null>((b, r) => (!b || r.incoming > b.incoming ? r : b), null);
+
+  const labelEvery = Math.ceil(n / 7);
+  const active = hover !== null ? rows[hover] : null;
+  const rate = (r: { answered: number; incoming: number }) => (r.incoming > 0 ? `${Math.round((r.answered / r.incoming) * 100)}% answered` : "No calls");
 
   return (
     <div>
-      {/* Legend: names + swatches, never colour alone. */}
-      <ul className="mb-4 flex flex-wrap justify-end gap-x-4 gap-y-1 text-xs text-slate-600">
-        {SERIES.map((s) => (
-          <li key={s.key} className="flex items-center gap-1.5">
-            <span className="size-2 rounded-full" style={{ background: s.color }} aria-hidden />
-            {s.label}
-          </li>
-        ))}
-      </ul>
+      {/* Headline figures */}
+      <dl className="mb-6 flex flex-wrap gap-x-10 gap-y-2">
+        <Stat label={`Average per ${unit}`} value={fmt(avg)} />
+        {busiest && <Stat label={`Busiest ${unit}`} value={fmt(busiest.incoming)} note={label(busiest.key, unit, true)} />}
+      </dl>
 
-      <div className="relative pt-2">
-        <div className="relative flex h-56 gap-3">
-          {/* Y axis */}
-          <div className="relative w-8 shrink-0 text-right text-[11px] tabular-nums text-slate-400">
-            {ticks.map((t) => (
-              <span key={t} className="absolute right-0 -translate-y-1/2 leading-none" style={{ bottom: `${(t / max) * 100}%` }}>
-                {fmt(t)}
-              </span>
-            ))}
-          </div>
+      <div className="flex gap-3">
+        {/* Y axis */}
+        <div className="relative w-8 shrink-0 text-right text-[11px] tabular-nums text-slate-400" style={{ height: H }} aria-hidden>
+          {ticks.map((t) => (
+            <span key={t} className="absolute right-0 translate-y-1/2 leading-none" style={{ bottom: `${pct(t)}%` }}>
+              {fmt(t)}
+            </span>
+          ))}
+        </div>
 
+        <div className="min-w-0 flex-1">
           {/* Plot */}
-          <div className="relative flex-1" onMouseLeave={() => setHover(null)}>
+          <div className="relative" style={{ height: H }} onMouseLeave={() => setHover(null)}>
             {ticks.map((t) => (
               <div
                 key={t}
-                className={t === 0 ? "absolute inset-x-0 border-t border-slate-300" : "absolute inset-x-0 border-t border-dashed border-slate-200"}
-                style={{ bottom: `${(t / max) * 100}%` }}
+                className={`absolute inset-x-0 border-t ${t === 0 ? "border-slate-200" : "border-slate-100"}`}
+                style={{ bottom: `${pct(t)}%` }}
                 aria-hidden
               />
             ))}
-            <div className="absolute inset-0 flex items-end">
-              {data.map((d, i) => {
-                const total = totals[i]!;
-                const on = hover === i;
+
+            {/* Average line */}
+            {avg > 0 && (
+              <div className="pointer-events-none absolute inset-x-0 z-[1] border-t border-dashed border-slate-400/70" style={{ bottom: `${pct(avg)}%` }} aria-hidden>
+                <span className="absolute -top-2.5 right-0 rounded bg-white px-1.5 text-[10px] font-medium leading-5 text-slate-500 ring-1 ring-slate-200">
+                  Avg {fmt(avg)}
+                </span>
+              </div>
+            )}
+
+            {/* Bars */}
+            <div className="absolute inset-0 flex items-end gap-[3px]">
+              {rows.map((r, i) => {
+                const current = i === n - 1 && n > 1;
                 return (
                   <div
-                    key={d.key}
-                    className={`flex h-full flex-1 cursor-default items-end justify-center rounded-md outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand-400 ${on ? "bg-slate-100" : ""}`}
+                    key={r.key}
+                    className="flex h-full flex-1 items-end outline-none"
                     onMouseEnter={() => setHover(i)}
                     onFocus={() => setHover(i)}
                     onBlur={() => setHover(null)}
                     tabIndex={0}
-                    aria-label={`${label(d.key, unit, true)}: ${SERIES.map((s) => `${s.label} ${d[s.key]}`).join(", ")}`}
+                    aria-label={`${label(r.key, unit, true)}${current ? " (so far)" : ""}: ${r.incoming} incoming, ${r.answered} answered, ${r.missed} missed, ${r.voicemail} voicemail`}
                   >
                     <div
-                      className="flex w-[62%] max-w-7 flex-col-reverse overflow-hidden rounded-t-md transition-[height] duration-300"
-                      style={{ height: `${(total / max) * 100}%`, minHeight: total > 0 ? 2 : 0 }}
-                    >
-                      {SERIES.map((s) => {
-                        const v = d[s.key];
-                        return v > 0 ? <div key={s.key} style={{ flexGrow: v, flexBasis: 0, background: s.color }} /> : null;
-                      })}
-                    </div>
+                      className="w-full rounded-t-[4px] transition-[opacity,height] duration-200"
+                      style={{
+                        height: `${pct(r.incoming)}%`,
+                        minHeight: r.incoming > 0 ? 2 : 0,
+                        background: "var(--chart-incoming)",
+                        opacity: hover === null ? (current ? 0.4 : 0.9) : hover === i ? 1 : current ? 0.25 : 0.45,
+                      }}
+                    />
                   </div>
                 );
               })}
             </div>
-          </div>
-        </div>
 
-        {/* Tooltip: sits above the plot so it never hides the bars. */}
-        {active && hover !== null && (
-          <div
-            className="pointer-events-none absolute bottom-full z-10 mb-1 w-52 rounded-xl bg-slate-900 px-3.5 dark:bg-[#262f45] dark:ring-1 dark:ring-slate-300 py-3 text-xs text-white shadow-xl shadow-slate-900/20"
-            style={{ left: `clamp(2.75rem, calc(2.75rem + (100% - 2.75rem) * ${(hover + 0.5) / data.length} - 6.5rem), calc(100% - 13rem))` }}
-            role="status"
-          >
-            <div className="flex items-baseline justify-between gap-2">
-              <p className="font-semibold">{label(active.key, unit, true)}</p>
-              <p className="text-[11px] text-slate-400">{answerRate(active)}</p>
-            </div>
-            <dl className="mt-2 grid grid-cols-3 gap-2">
-              {SERIES.map((s) => (
-                <div key={s.key}>
-                  <dt className="flex items-center gap-1 text-[11px] text-slate-400">
-                    <span className="size-1.5 rounded-full" style={{ background: s.color }} aria-hidden />
-                    {s.label}
-                  </dt>
-                  <dd className="mt-0.5 text-sm font-semibold tabular-nums">{fmt(active[s.key])}</dd>
-                </div>
-              ))}
-            </dl>
-            <p className="mt-2 border-t border-white/10 pt-2 text-[11px] text-slate-400">
-              <span className="font-semibold text-white">{fmt(totals[hover]!)}</span> incoming · {fmt(active.outgoing)} outgoing
-            </p>
+            {/* Tooltip, on the side away from the cursor */}
+            {active && hover !== null && (
+              <div
+                className="pointer-events-none absolute top-0 z-10 w-48 rounded-xl bg-white px-3.5 py-3 text-xs shadow-lg ring-1 ring-slate-200"
+                style={
+                  hover >= n / 2
+                    ? { right: `calc(${((n - hover) / n) * 100}% + 8px)` }
+                    : { left: `calc(${((hover + 1) / n) * 100}% + 8px)` }
+                }
+                role="status"
+              >
+                <p className="font-semibold text-slate-900">
+                  {label(active.key, unit, true)}
+                  {hover === n - 1 && n > 1 && <span className="ml-1 font-normal text-slate-500">(so far)</span>}
+                </p>
+                <p className="text-[11px] text-slate-500">{rate(active)}</p>
+                <dl className="mt-2 space-y-1">
+                  <Row label="Incoming" value={active.incoming} strong />
+                  <Row label="Answered" value={active.answered} />
+                  <Row label="Missed" value={active.missed} />
+                  <Row label="Voicemail" value={active.voicemail} />
+                  <div className="mt-1.5 border-t border-slate-100 pt-1.5">
+                    <Row label="Outgoing" value={active.outgoing} />
+                  </div>
+                </dl>
+              </div>
+            )}
           </div>
-        )}
 
-        {/* X axis */}
-        <div className="ml-11 mt-2 flex text-[11px] text-slate-400">
-          {data.map((d, i) => (
-            <span key={d.key} className={`flex-1 whitespace-nowrap text-center ${hover === i ? "font-medium text-slate-700" : ""}`}>
-              {hover === i || (hover === null && i % labelEvery === 0) ? label(d.key, unit) : ""}
-            </span>
-          ))}
+          {/* X axis */}
+          <div className="mt-2.5 flex gap-[3px] text-[11px] text-slate-400">
+            {rows.map((r, i) => {
+              const show = i % labelEvery === 0 || i === n - 1;
+              return (
+                <span key={r.key} className={`flex-1 whitespace-nowrap text-center ${hover === i ? "font-medium text-slate-700" : ""}`}>
+                  {show ? (i === n - 1 && n > 1 ? CURRENT[unit] : label(r.key, unit)) : ""}
+                </span>
+              );
+            })}
+          </div>
         </div>
       </div>
 
-      <details className="mt-4 text-sm">
+      <details className="mt-5 text-sm">
         <summary className="cursor-pointer text-xs font-medium text-slate-500 hover:text-brand-700">Show as table</summary>
         <div className="mt-2 max-h-64 overflow-auto">
           <table className="min-w-full text-xs">
             <thead className="text-left text-slate-500">
               <tr>
                 <th className="py-1 pr-4 font-medium">Period</th>
-                {SERIES.map((s) => (
-                  <th key={s.key} className="py-1 pr-4 text-right font-medium">
-                    {s.label}
-                  </th>
-                ))}
+                <th className="py-1 pr-4 text-right font-medium">Incoming</th>
+                <th className="py-1 pr-4 text-right font-medium">Answered</th>
+                <th className="py-1 pr-4 text-right font-medium">Missed</th>
+                <th className="py-1 pr-4 text-right font-medium">Voicemail</th>
                 <th className="py-1 pr-4 text-right font-medium">Outgoing</th>
               </tr>
             </thead>
             <tbody className="tabular-nums text-slate-700">
-              {data.map((d) => (
-                <tr key={d.key} className="border-t border-slate-100">
-                  <td className="py-1 pr-4">{label(d.key, unit, true)}</td>
-                  {SERIES.map((s) => (
-                    <td key={s.key} className="py-1 pr-4 text-right">
-                      {fmt(d[s.key])}
-                    </td>
-                  ))}
-                  <td className="py-1 pr-4 text-right">{fmt(d.outgoing)}</td>
+              {rows.map((r) => (
+                <tr key={r.key} className="border-t border-slate-100">
+                  <td className="py-1 pr-4">{label(r.key, unit, true)}</td>
+                  <td className="py-1 pr-4 text-right font-medium">{fmt(r.incoming)}</td>
+                  <td className="py-1 pr-4 text-right">{fmt(r.answered)}</td>
+                  <td className="py-1 pr-4 text-right">{fmt(r.missed)}</td>
+                  <td className="py-1 pr-4 text-right">{fmt(r.voicemail)}</td>
+                  <td className="py-1 pr-4 text-right">{fmt(r.outgoing)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </details>
+    </div>
+  );
+}
+
+function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
+  return (
+    <div>
+      <dt className="text-xs text-slate-500">{label}</dt>
+      <dd className="mt-0.5 flex items-baseline gap-1.5">
+        <span className="text-2xl font-semibold tabular-nums tracking-tight text-slate-900">{value}</span>
+        {note && <span className="text-xs text-slate-500">{note}</span>}
+      </dd>
+    </div>
+  );
+}
+
+function Row({ label, value, strong }: { label: string; value: number; strong?: boolean }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <dt className="text-slate-500">{label}</dt>
+      <dd className={`tabular-nums ${strong ? "font-semibold text-slate-900" : "text-slate-700"}`}>{fmt(value)}</dd>
     </div>
   );
 }

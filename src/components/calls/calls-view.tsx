@@ -3,9 +3,10 @@ import { ArrowDownLeft, ArrowUpRight, CalendarCheck, MapPin, PhoneCall, PhoneMis
 import Link from "next/link";
 import { Suspense } from "react";
 import { DialogLoading, PatientDialog } from "@/components/semble/patient-dialog";
+import { AutoRefresh } from "@/components/ui/auto-refresh";
 import { inputClass, buttonClass } from "@/components/ui/styles";
 import { can, type CurrentUser } from "@/lib/auth/dal";
-import { todayIn } from "@/lib/dates";
+import { startOfMonth, startOfWeek, todayIn } from "@/lib/dates";
 import { formatDateTime } from "@/lib/format";
 import {
   callStats,
@@ -59,11 +60,17 @@ function Party({ number, name }: { number: string | null; name: string | null })
   );
 }
 
-function Stat({ label, value, tone }: { label: string; value: number; tone?: "rose" | "emerald" }) {
+function Stat({ label, value, tone, note }: { label: string; value: number; tone?: "rose" | "emerald" | "brand"; note?: string }) {
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
       <p className="text-xs font-medium text-slate-500">{label}</p>
-      <p className={clsx("mt-1 text-2xl font-semibold tabular-nums", tone === "rose" ? "text-rose-700" : tone === "emerald" ? "text-emerald-700" : "text-slate-900")}>
+      <p
+        className={clsx(
+          "mt-1 text-2xl font-semibold tabular-nums",
+          tone === "rose" ? "text-rose-700" : tone === "emerald" ? "text-emerald-700" : tone === "brand" ? "text-brand-700" : "text-slate-900",
+        )}
+        title={note}
+      >
         {value.toLocaleString("en-GB")}
       </p>
     </div>
@@ -111,19 +118,51 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
     for (const [k, v] of Object.entries(base)) if (v !== undefined && v !== "") p.set(k, String(v));
     return `${basePath}?${p}`;
   };
+  // Quick period buttons above the figures: Today / This week / This month / Last 30 days.
+  const today = todayIn(timeZone);
+  const isRange = (from: string) => filters.period === "custom" && filters.from === from && filters.to === today;
+  const quick = [
+    // "" clears a parameter (empty values are left out of the link).
+    { label: "Today", period: "today", from: "", to: "", on: filters.period === "today" },
+    { label: "This week", period: "", from: startOfWeek(today), to: today, on: isRange(startOfWeek(today)) },
+    { label: "This month", period: "", from: startOfMonth(today), to: today, on: isRange(startOfMonth(today)) },
+    { label: "Last 30 days", period: "30d", from: "", to: "", on: filters.period === "30d" },
+  ];
   /** Opens (or, with undefined, closes) the patient popup, keeping the current filters and page. */
   const patientHref = (id: string | undefined) => query({ page: filters.page > 1 ? filters.page : undefined, patient: id });
 
   return (
     <div className="space-y-6">
+      {/* New calls arrive from Xelion every couple of minutes: keep the cards and list current without a manual refresh. */}
+      <AutoRefresh seconds={30} />
       {stats && (
-      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="space-y-3">
+      {/* Quick periods for the figures below (the date range filter offers any other range). */}
+      <nav className="flex flex-wrap items-center gap-2" aria-label="Period for these figures">
+        <span className="text-xs font-medium text-slate-500">Show figures for</span>
+        <div className="flex rounded-lg bg-slate-100 p-0.5 text-xs font-medium">
+          {quick.map((q) => (
+            <Link
+              key={q.label}
+              href={query({ period: q.period, from: q.from, to: q.to })}
+              aria-current={q.on ? "true" : undefined}
+              className={clsx("rounded-md px-2.5 py-1 transition", q.on ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800")}
+            >
+              {q.label}
+            </Link>
+          ))}
+        </div>
+        <span className="text-xs text-slate-500">· {periodLabel(filters)}</span>
+      </nav>
+      <div className={clsx("grid gap-4 sm:grid-cols-3", showBooking ? "lg:grid-cols-7" : "lg:grid-cols-6")}>
         <Stat label="Total calls" value={stats.total} />
         <Stat label="Incoming" value={stats.inbound} />
         <Stat label="Outgoing" value={stats.outbound} />
         <Stat label="Answered" value={stats.answered} tone="emerald" />
         <Stat label="Missed" value={stats.missed} tone="rose" />
         <Stat label="With recording" value={stats.withRecording} />
+        {showBooking && <Stat label="Bookings" value={stats.booked} tone="brand" note="Calls followed by a confirmed Semble booking" />}
+      </div>
       </div>
       )}
 

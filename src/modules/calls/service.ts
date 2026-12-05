@@ -193,6 +193,8 @@ export async function callStats(user: CurrentUser, scope: Scope, f: Omit<CallFil
       missed: n(sql`${calls.direction} = 'inbound' and ${calls.outcome} = 'missed'`),
       voicemail: n(sql`${calls.direction} = 'inbound' and ${calls.outcome} = 'voicemail'`),
       withRecording: n(sql`${calls.recordingAvailable}`),
+      // Calls marked "Confirmed Booking" by the booking check (a confirmed Semble booking followed the call).
+      booked: n(sql`exists (select 1 from ${callBookingMatches} m where m.call_id = ${calls.id})`),
       uniqueCallers: sql<number>`count(distinct ${calls.fromNumber}) filter (where ${calls.direction} = 'inbound')`.mapWith(Number),
     })
     .from(calls)

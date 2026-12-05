@@ -4,10 +4,11 @@ import { Suspense } from "react";
 import { CallsAnalysis } from "@/components/calls/calls-analysis";
 import { CallsView } from "@/components/calls/calls-view";
 import { PageHeader } from "@/components/page-header";
-import { AccessDenied, PanelSkeleton } from "@/components/settings/panel";
+import { AccessDenied } from "@/components/settings/panel";
 import { requireUser } from "@/lib/auth/dal";
 import { leadsScope, parseCallFilters } from "@/modules/calls/service";
 import { getSettings } from "@/modules/settings/service";
+import { PageLoader } from "@/components/ui/page-loader";
 
 export const metadata: Metadata = { title: "Leads" };
 
@@ -20,7 +21,7 @@ export default function LeadsPage({ searchParams }: PageProps<"/leads">) {
         description="Call analysis for every incoming and outgoing call from Xelion, matched with Semble bookings – followed by each call with its result, who handled it and the recording."
         icon={UserSquare2}
       />
-      <Suspense fallback={<PanelSkeleton rows={8} />}>
+      <Suspense fallback={<PageLoader />}>
         <LeadsSection searchParams={searchParams} />
       </Suspense>
     </>

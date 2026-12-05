@@ -69,7 +69,8 @@ export async function getCallAnalysis(
   end: Date | null = null,
 ): Promise<CallAnalysis> {
   "use cache";
-  cacheLife({ stale: 30, revalidate: 60, expire: 120 });
+  // Short-lived so the pages' 30-second auto-refresh shows newly imported calls.
+  cacheLife({ stale: 30, revalidate: 15, expire: 60 });
 
   const unit = timelineUnit(filters.period, start, end);
   const where = filterWhereFrom({ id: userId }, scope, filters, start, true, end) ?? sql`true`;

@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { HeaderActions, HeaderActionsSkeleton } from "@/components/layout/header-actions";
+import { NavigationLoader } from "@/components/layout/navigation-loader";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
 
@@ -16,6 +17,10 @@ export default function CrmLayout({ children }: { children: React.ReactNode }) {
           }
         />
         <main className="mx-auto w-full max-w-[1920px] px-4 py-6 sm:px-6 lg:px-8">{children}</main>
+        {/* Spinner in the centre of the page while moving between pages or applying filters. */}
+        <Suspense fallback={null}>
+          <NavigationLoader />
+        </Suspense>
       </div>
     </div>
   );

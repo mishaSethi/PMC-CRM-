@@ -4,13 +4,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { PageHeader } from "@/components/page-header";
-import { AccessDenied, PanelSkeleton } from "@/components/settings/panel";
+import { AccessDenied } from "@/components/settings/panel";
 import { buttonClass, inputClass } from "@/components/ui/styles";
 import { can, requireUser } from "@/lib/auth/dal";
 import { formatDateTime } from "@/lib/format";
 import { ukNumber } from "@/lib/phone";
 import { getSettings } from "@/modules/settings/service";
 import { listStaffDirectory, type StaffMember } from "@/modules/xelion-directory/service";
+import { PageLoader } from "@/components/ui/page-loader";
 
 export const metadata: Metadata = { title: "Staff" };
 
@@ -23,7 +24,7 @@ export default function StaffPage({ searchParams }: PageProps<"/staff">) {
         description="Everyone who answers and makes calls, with the locations and clinic numbers they use. Taken from Xelion call history."
         icon={Contact}
       />
-      <Suspense fallback={<PanelSkeleton rows={8} />}>
+      <Suspense fallback={<PageLoader />}>
         <Directory searchParams={searchParams} />
       </Suspense>
     </>

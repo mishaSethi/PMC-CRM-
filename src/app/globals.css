@@ -38,6 +38,9 @@
 
 :root {
   --page-bg: #fcfcfd;
+  /* Dashboard chart lines (validated for colour-blind separation and contrast). */
+  --chart-incoming: #2d5de0;
+  --chart-missed: #e2702a;
 }
 
 body {
@@ -54,6 +57,9 @@ body {
 .dark {
   --page-bg: #0f1320;
   --surface: #161b2b;
+  /* Dashboard chart lines on the dark surface (validated separately). */
+  --chart-incoming: #6f8ff2;
+  --chart-missed: #e8783a;
 
   --color-slate-50: #1a2030;
   --color-slate-100: #212839;
