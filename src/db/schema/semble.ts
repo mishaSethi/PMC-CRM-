@@ -87,6 +87,8 @@ export const sembleBookings = pgTable(
   (t) => [
     index("semble_bookings_starts_at_idx").on(t.startsAt.desc()),
     index("semble_bookings_patient_idx").on(t.patientSembleId, t.startsAt.desc()),
+    // All Calls analysis: bookings created since the start of the period (call → booking match).
+    index("semble_bookings_created_idx").on(t.sembleCreatedAt),
   ],
 );
 

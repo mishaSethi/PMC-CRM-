@@ -54,7 +54,7 @@ export function scopeWhere(user: Pick<CurrentUser, "id">, scope: Scope): SQL | u
 }
 
 /** Start of the period in the clinic's time zone. */
-function periodStart(period: Period, timeZone: string): Date | null {
+export function periodStart(period: Period, timeZone: string): Date | null {
   if (period === "all") return null;
   const now = new Date();
   if (period === "7d") return new Date(now.getTime() - 7 * 86400_000);
@@ -75,7 +75,11 @@ function escapeLike(v: string): string {
 }
 
 function filterWhere(user: CurrentUser, scope: Scope, f: Omit<CallFilters, "page">, timeZone: string, withOutcome = true): SQL | undefined {
-  const start = periodStart(f.period, timeZone);
+  return filterWhereFrom(user, scope, f, periodStart(f.period, timeZone), withOutcome);
+}
+
+/** The call filters as SQL, with the period start already worked out (so cached callers need not read the clock). */
+export function filterWhereFrom(user: Pick<CurrentUser, "id">, scope: Scope, f: Omit<CallFilters, "page">, start: Date | null, withOutcome = true): SQL | undefined {
   const conditions: (SQL | undefined)[] = [scopeWhere(user, scope)];
   if (start) conditions.push(gte(calls.startedAt, start));
   if (f.direction) conditions.push(eq(calls.direction, f.direction));

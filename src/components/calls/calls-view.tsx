@@ -59,14 +59,16 @@ type Props = {
   scope: Scope;
   filters: CallFilters;
   timeZone: string;
-  basePath: "/leads" | "/calls/missed";
+  basePath: "/leads" | "/calls" | "/calls/missed";
   /** Missed Calls page: the outcome is fixed and not offered as a filter. */
   fixedOutcome?: "missed";
+  /** All Calls page: the call analysis, shown under the filters in place of the summary tiles. */
+  insights?: React.ReactNode;
 };
 
-export async function CallsView({ user, scope, filters, timeZone, basePath, fixedOutcome }: Props) {
+export async function CallsView({ user, scope, filters, timeZone, basePath, fixedOutcome, insights }: Props) {
   const [stats, { rows, total }, lines] = await Promise.all([
-    callStats(user, scope, filters, timeZone),
+    insights ? null : callStats(user, scope, filters, timeZone),
     listCalls(user, scope, filters, timeZone),
     listPhoneLineNames(),
   ]);
@@ -89,6 +91,7 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
 
   return (
     <div className="space-y-6">
+      {stats && (
       <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
         <Stat label="Total calls" value={stats.total} />
         <Stat label="Incoming" value={stats.inbound} />
@@ -97,6 +100,7 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
         <Stat label="Missed" value={stats.missed} tone="rose" />
         <Stat label="With recording" value={stats.withRecording} />
       </div>
+      )}
 
       <form method="get" action={basePath} className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <label className="min-w-56 flex-1">
@@ -160,6 +164,8 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
           Reset
         </Link>
       </form>
+
+      {insights}
 
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         {rows.length === 0 ? (

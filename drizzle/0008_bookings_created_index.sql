@@ -1,0 +1,1 @@
+CREATE INDEX "semble_bookings_created_idx" ON "semble_bookings" USING btree ("semble_created_at");

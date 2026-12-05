@@ -1,6 +1,7 @@
 import { UserSquare2 } from "lucide-react";
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { CallsAnalysis } from "@/components/calls/calls-analysis";
 import { CallsView } from "@/components/calls/calls-view";
 import { PageHeader } from "@/components/page-header";
 import { AccessDenied, PanelSkeleton } from "@/components/settings/panel";
@@ -10,13 +11,13 @@ import { getSettings } from "@/modules/settings/service";
 
 export const metadata: Metadata = { title: "Leads" };
 
-/** Leads: every call imported from Xelion, with numbers, results and recordings. */
+/** Leads: call analysis (key figures, calls over time, results, clinic lines, staff) and the full call list. */
 export default function LeadsPage({ searchParams }: PageProps<"/leads">) {
   return (
     <>
       <PageHeader
         title="Leads"
-        description="All calls from Xelion – who called, which clinic number and line, the result and the recording. Recordings play straight from Xelion and are not stored in the CRM."
+        description="Call analysis for every incoming and outgoing call from Xelion, matched with Semble bookings – followed by each call with its result, who handled it and the recording."
         icon={UserSquare2}
       />
       <Suspense fallback={<PanelSkeleton rows={8} />}>
@@ -31,5 +32,36 @@ async function LeadsSection({ searchParams }: { searchParams: PageProps<"/leads"
   const scope = leadsScope(user);
   if (!scope) return <AccessDenied />;
   const [sp, settings] = await Promise.all([searchParams, getSettings()]);
-  return <CallsView user={user} scope={scope} filters={parseCallFilters(sp)} timeZone={settings["general.timezone"]} basePath="/leads" />;
+  const filters = parseCallFilters(sp);
+  const timeZone = settings["general.timezone"];
+  return (
+    <CallsView
+      user={user}
+      scope={scope}
+      filters={filters}
+      timeZone={timeZone}
+      basePath="/leads"
+      insights={
+        <Suspense fallback={<AnalysisSkeleton />}>
+          <CallsAnalysis user={user} scope={scope} filters={filters} timeZone={timeZone} />
+        </Suspense>
+      }
+    />
+  );
+}
+
+function AnalysisSkeleton() {
+  return (
+    <div className="space-y-6" aria-hidden>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+        {[0, 1, 2, 3, 4].map((i) => (
+          <div key={i} className="h-28 animate-pulse rounded-2xl bg-slate-100" />
+        ))}
+      </div>
+      <div className="grid gap-6 xl:grid-cols-5">
+        <div className="h-96 animate-pulse rounded-2xl bg-slate-100 xl:col-span-3" />
+        <div className="h-96 animate-pulse rounded-2xl bg-slate-100 xl:col-span-2" />
+      </div>
+    </div>
+  );
 }
