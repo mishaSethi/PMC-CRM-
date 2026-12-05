@@ -27,7 +27,7 @@ in `src/lib/env.ts` and refuses to start with a clear message if one is invalid.
 | `XELION_POLL_INTERVAL_SECONDS` | no | `120` | worker | How often the worker asks Xelion for new or changed calls (30–3600) |
 | `SEMBLE_API_TOKEN` | for Semble | – | app, semble-worker | Semble API token (sent as `x-token`). Give it a view-only role in Semble |
 | `SEMBLE_API_URL` | no | `https://open.semble.io/graphql` | app, semble-worker | Semble GraphQL endpoint (must be https) |
-| `SEMBLE_POLL_INTERVAL_SECONDS` | no | `300` | semble-worker | How often changed patients and bookings are read (60–86400) |
+| `SEMBLE_POLL_INTERVAL_SECONDS` | no | `60` | semble-worker | How often changed patients and bookings are read (60–86400) |
 | `SEMBLE_BOOKINGS_FROM` | no | `2020-01-01` | semble-worker | Full import reads bookings starting from this date |
 | `SEMBLE_BOOKINGS_DAYS_AHEAD` | no | `365` | semble-worker | … and up to this many days in the future |
 | `APP_HOST_PORT` | no | `3000` | compose.prod.yaml | Host port for the reverse proxy to reach the app |

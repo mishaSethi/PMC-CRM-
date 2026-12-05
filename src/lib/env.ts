@@ -80,7 +80,7 @@ const envSchema = z.object({
   // API token from Semble (Settings → Integrations → API). Give it a view-only role in Semble.
   SEMBLE_API_TOKEN: optionalSecret,
   // How often the worker asks Semble for new or changed patients and bookings.
-  SEMBLE_POLL_INTERVAL_SECONDS: z.coerce.number().int().min(60).max(86400).default(300),
+  SEMBLE_POLL_INTERVAL_SECONDS: z.coerce.number().int().min(60).max(86400).default(60),
   // Historical booking import: bookings starting from this date …
   SEMBLE_BOOKINGS_FROM: z.iso.date().default("2020-01-01"),
   // … up to this many days in the future.
