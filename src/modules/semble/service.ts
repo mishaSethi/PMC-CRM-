@@ -1,11 +1,14 @@
 import "server-only";
 
-import { and, asc, count, desc, eq, gte, ilike, inArray, lt, max, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, gte, ilike, inArray, isNotNull, lt, max, notExists, or, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { externalProcessors, sembleBookings, semblePatients, sembleSyncLog } from "@/db/schema";
+import { calls, externalProcessors, sembleBookings, semblePatients, sembleSyncLog } from "@/db/schema";
 import { phoneDigits } from "@/integrations/semble/mapper";
 import { bookingsImportRange, getSyncState } from "@/integrations/semble/sync";
+import type { CurrentUser } from "@/lib/auth/dal";
+import { addDays, parseDay, startOfDayIn, todayIn } from "@/lib/dates";
 import { getEnv } from "@/lib/env";
+import { callsScope, scopeWhere } from "@/modules/calls/service";
 
 /** Reading the CRM's read-only copy of Semble patients and bookings. */
 
@@ -22,10 +25,28 @@ const escapeLike = (v: string) => v.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 // ------------------------------------------------------------------ patients
 
-export type PatientFilters = { q?: string; page: number };
+export const PATIENT_SHOW = {
+  all: "All patients",
+  upcoming: "With an upcoming booking",
+  none: "Without any bookings",
+  archived: "Archived in Semble",
+} as const;
+export type PatientShow = keyof typeof PATIENT_SHOW;
+
+export const PATIENT_SORT = { name: "Name (A–Z)", newest: "Newest in Semble" } as const;
+export type PatientSort = keyof typeof PATIENT_SORT;
+
+export type PatientFilters = { q?: string; show: PatientShow; sort: PatientSort; page: number };
 
 export function parsePatientFilters(sp: SP): PatientFilters {
-  return { q: one(sp, "q")?.trim().slice(0, 100) || undefined, page: pageOf(sp) };
+  const show = one(sp, "show");
+  const sort = one(sp, "sort");
+  return {
+    q: one(sp, "q")?.trim().slice(0, 100) || undefined,
+    show: show && show in PATIENT_SHOW ? (show as PatientShow) : "all",
+    sort: sort && sort in PATIENT_SORT ? (sort as PatientSort) : "name",
+    page: pageOf(sp),
+  };
 }
 
 function patientSearch(q: string): SQL | undefined {
@@ -45,8 +66,21 @@ function patientSearch(q: string): SQL | undefined {
 }
 
 export async function listPatients(f: PatientFilters) {
-  const where = f.q ? patientSearch(f.q) : undefined;
   const db = getDb();
+  const activeBooking = (extra?: SQL) =>
+    db
+      .select({ one: sql`1` })
+      .from(sembleBookings)
+      .where(and(eq(sembleBookings.patientSembleId, semblePatients.sembleId), eq(sembleBookings.deleted, false), extra));
+  const showWhere =
+    f.show === "upcoming"
+      ? exists(activeBooking(gte(sembleBookings.startsAt, new Date())))
+      : f.show === "none"
+        ? notExists(activeBooking())
+        : f.show === "archived"
+          ? eq(semblePatients.archived, true)
+          : undefined;
+  const where = and(f.q ? patientSearch(f.q) : undefined, showWhere);
   // Read the page of patients first, then count bookings for just those
   // patients. (Joining a per-patient summary of every booking made each page
   // load scan the whole bookings table.)
@@ -68,7 +102,11 @@ export async function listPatients(f: PatientFilters) {
       })
       .from(semblePatients)
       .where(where)
-      .orderBy(asc(semblePatients.lastName), asc(semblePatients.firstName), asc(semblePatients.sembleId))
+      .orderBy(
+        ...(f.sort === "newest"
+          ? [sql`${semblePatients.sembleCreatedAt} desc nulls last`, asc(semblePatients.sembleId)]
+          : [asc(semblePatients.lastName), asc(semblePatients.firstName), asc(semblePatients.sembleId)]),
+      )
       .limit(PAGE_SIZE)
       .offset((f.page - 1) * PAGE_SIZE),
     db.select({ total: count() }).from(semblePatients).where(where),
@@ -97,69 +135,111 @@ export type PatientRow = Awaited<ReturnType<typeof listPatients>>["rows"][number
 export const BOOKING_PERIODS = {
   upcoming: "Upcoming",
   today: "Today",
+  tomorrow: "Tomorrow",
   next7: "Next 7 days",
+  next30: "Next 30 days",
   past7: "Last 7 days",
   past30: "Last 30 days",
-  all: "All",
+  all: "All dates",
+  custom: "Custom dates…",
 } as const;
 export type BookingPeriod = keyof typeof BOOKING_PERIODS;
 
-export const BOOKING_STATES = { active: "Active", cancelled: "Cancelled", all: "All" } as const;
+/** Booking status filter. Semble marks cancelled bookings as deleted; "pending"/"processing" wait for online payment. */
+export const BOOKING_STATES = {
+  active: "All except cancelled",
+  confirmed: "Confirmed",
+  awaiting: "Awaiting payment",
+  cancelled: "Cancelled",
+  all: "Everything",
+} as const;
 export type BookingState = keyof typeof BOOKING_STATES;
 
-export type BookingFilters = { period: BookingPeriod; state: BookingState; patient?: string; q?: string; page: number };
+export type BookingFilters = {
+  period: BookingPeriod;
+  from?: string;
+  to?: string;
+  state: BookingState;
+  clinician?: string;
+  location?: string;
+  patient?: string;
+  q?: string;
+  page: number;
+};
 
 export function parseBookingFilters(sp: SP): BookingFilters {
   const period = one(sp, "period");
   const state = one(sp, "state");
   const patient = one(sp, "patient")?.trim().slice(0, 100) || undefined;
+  let from = parseDay(one(sp, "from"));
+  let to = parseDay(one(sp, "to"));
+  if (from && to && from > to) [from, to] = [to, from];
+  const chosen = period && period in BOOKING_PERIODS ? (period as BookingPeriod) : undefined;
   return {
-    // A link from a patient shows all of that patient's bookings by default.
-    period: period && period in BOOKING_PERIODS ? (period as BookingPeriod) : patient ? "all" : "upcoming",
+    // Dates given without a period mean a custom range; a link from a patient shows all their bookings.
+    period: chosen ?? (from || to ? "custom" : patient ? "all" : "upcoming"),
+    from,
+    to,
     state: state && state in BOOKING_STATES ? (state as BookingState) : "active",
+    clinician: one(sp, "clinician")?.trim().slice(0, 200) || undefined,
+    location: one(sp, "location")?.trim().slice(0, 200) || undefined,
     patient,
     q: one(sp, "q")?.trim().slice(0, 100) || undefined,
     page: pageOf(sp),
   };
 }
 
-/** Midnight today in the clinic's time zone. */
-function startOfToday(timeZone: string): Date {
+/** Start (inclusive) and end (exclusive) of the filter's period. Null = open-ended. */
+function bookingPeriodRange(f: Pick<BookingFilters, "period" | "from" | "to">, timeZone: string): { start: Date | null; end: Date | null } {
   const now = new Date();
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-GB", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
-      .formatToParts(now)
-      .map((p) => [p.type, p.value]),
-  );
-  const zonedNowAsUtc = Date.UTC(+parts.year!, +parts.month! - 1, +parts.day!, +parts.hour!, +parts.minute!, +parts.second!);
-  const offset = zonedNowAsUtc - Math.floor(now.getTime() / 1000) * 1000;
-  return new Date(Date.UTC(+parts.year!, +parts.month! - 1, +parts.day!) - offset);
-}
-
-function bookingWhere(f: BookingFilters, timeZone: string): SQL | undefined {
-  const c: (SQL | undefined)[] = [];
-  const now = new Date();
-  const today = startOfToday(timeZone);
-  const day = 86400_000;
+  const today = todayIn(timeZone, now);
+  const day = (d: string) => startOfDayIn(d, timeZone);
   switch (f.period) {
     case "upcoming":
-      c.push(gte(sembleBookings.startsAt, now));
-      break;
+      return { start: now, end: null };
     case "today":
-      c.push(gte(sembleBookings.startsAt, today), lt(sembleBookings.startsAt, new Date(today.getTime() + day)));
-      break;
+      return { start: day(today), end: day(addDays(today, 1)) };
+    case "tomorrow":
+      return { start: day(addDays(today, 1)), end: day(addDays(today, 2)) };
     case "next7":
-      c.push(gte(sembleBookings.startsAt, today), lt(sembleBookings.startsAt, new Date(today.getTime() + 8 * day)));
-      break;
+      return { start: day(today), end: day(addDays(today, 7)) };
+    case "next30":
+      return { start: day(today), end: day(addDays(today, 30)) };
     case "past7":
-      c.push(gte(sembleBookings.startsAt, new Date(today.getTime() - 7 * day)), lt(sembleBookings.startsAt, now));
-      break;
+      return { start: day(addDays(today, -7)), end: now };
     case "past30":
-      c.push(gte(sembleBookings.startsAt, new Date(today.getTime() - 30 * day)), lt(sembleBookings.startsAt, now));
-      break;
+      return { start: day(addDays(today, -30)), end: now };
+    case "custom":
+      return { start: f.from ? day(f.from) : null, end: f.to ? day(addDays(f.to, 1)) : null };
+    default:
+      return { start: null, end: null };
   }
-  if (f.state === "active") c.push(eq(sembleBookings.deleted, false));
-  if (f.state === "cancelled") c.push(eq(sembleBookings.deleted, true));
+}
+
+/** Status condition, kept separate so the summary tiles can count every status. */
+function bookingStateWhere(state: BookingState): SQL | undefined {
+  switch (state) {
+    case "active":
+      return eq(sembleBookings.deleted, false);
+    case "confirmed":
+      return and(eq(sembleBookings.deleted, false), sql`coalesce(${sembleBookings.status}, 'confirmed') = 'confirmed'`);
+    case "awaiting":
+      return and(eq(sembleBookings.deleted, false), inArray(sembleBookings.status, ["pending", "processing"]));
+    case "cancelled":
+      return eq(sembleBookings.deleted, true);
+    default:
+      return undefined;
+  }
+}
+
+function bookingWhere(f: BookingFilters, timeZone: string, withState = true): SQL | undefined {
+  const c: (SQL | undefined)[] = [];
+  const { start, end } = bookingPeriodRange(f, timeZone);
+  if (start) c.push(gte(sembleBookings.startsAt, start));
+  if (end) c.push(lt(sembleBookings.startsAt, end));
+  if (withState) c.push(bookingStateWhere(f.state));
+  if (f.clinician) c.push(eq(sembleBookings.doctorName, f.clinician));
+  if (f.location) c.push(eq(sembleBookings.locationName, f.location));
   if (f.patient) c.push(eq(sembleBookings.patientSembleId, f.patient));
   if (f.q) {
     const like = `%${escapeLike(f.q)}%`;
@@ -178,11 +258,13 @@ function bookingWhere(f: BookingFilters, timeZone: string): SQL | undefined {
   return list.length ? and(...list) : undefined;
 }
 
+const isForward = (p: BookingPeriod) => p === "upcoming" || p === "today" || p === "tomorrow" || p === "next7" || p === "next30";
+
 export async function listBookings(f: BookingFilters, timeZone: string) {
   const where = bookingWhere(f, timeZone);
   const db = getDb();
-  // Upcoming lists read soonest-first; history reads newest-first.
-  const order = f.period === "upcoming" || f.period === "today" || f.period === "next7" ? asc(sembleBookings.startsAt) : desc(sembleBookings.startsAt);
+  // Coming bookings read soonest-first; history reads newest-first.
+  const order = isForward(f.period) ? asc(sembleBookings.startsAt) : desc(sembleBookings.startsAt);
   const [rows, [{ total }]] = await Promise.all([
     db
       .select({
@@ -217,10 +299,129 @@ export async function listBookings(f: BookingFilters, timeZone: string) {
   return { rows, total };
 }
 
+/** Counts per status for the summary tiles (same date/clinician/location/search filters, any status). */
+export async function bookingCounts(f: BookingFilters, timeZone: string) {
+  const n = (cond: SQL | undefined) => sql<number>`count(*) filter (where ${cond ?? sql`true`})`.mapWith(Number);
+  const [row] = await getDb()
+    .select({
+      all: count(),
+      active: n(bookingStateWhere("active")),
+      confirmed: n(bookingStateWhere("confirmed")),
+      awaiting: n(bookingStateWhere("awaiting")),
+      cancelled: n(bookingStateWhere("cancelled")),
+    })
+    .from(sembleBookings)
+    .leftJoin(semblePatients, eq(semblePatients.sembleId, sembleBookings.patientSembleId))
+    .where(bookingWhere(f, timeZone, false));
+  return row!;
+}
+
+/** Clinician and location names for the filter lists. */
+export async function bookingFilterOptions(): Promise<{ clinicians: string[]; locations: string[] }> {
+  const db = getDb();
+  const [clinicians, locations] = await Promise.all([
+    db.selectDistinct({ v: sembleBookings.doctorName }).from(sembleBookings).where(isNotNull(sembleBookings.doctorName)).orderBy(sembleBookings.doctorName),
+    db.selectDistinct({ v: sembleBookings.locationName }).from(sembleBookings).where(isNotNull(sembleBookings.locationName)).orderBy(sembleBookings.locationName),
+  ]);
+  return { clinicians: clinicians.map((r) => r.v!), locations: locations.map((r) => r.v!) };
+}
+
 export async function patientName(sembleId: string): Promise<string | null> {
   const [row] = await getDb().select({ name: semblePatients.fullName }).from(semblePatients).where(eq(semblePatients.sembleId, sembleId));
   return row?.name ?? null;
 }
+
+// ------------------------------------------------------------------ patient detail (popup)
+
+const bookingSummaryFields = {
+  sembleId: sembleBookings.sembleId,
+  startsAt: sembleBookings.startsAt,
+  endsAt: sembleBookings.endsAt,
+  status: sembleBookings.status,
+  deleted: sembleBookings.deleted,
+  cancellationReason: sembleBookings.cancellationReason,
+  doctorName: sembleBookings.doctorName,
+  locationName: sembleBookings.locationName,
+  appointmentTitle: sembleBookings.appointmentTitle,
+  appointmentDurationMin: sembleBookings.appointmentDurationMin,
+  reference: sembleBookings.reference,
+};
+
+/**
+ * Everything the CRM holds about one Semble patient: details, booking summary,
+ * upcoming and recent bookings, and – if the user may see calls – calls from
+ * or to the patient's phone numbers (matched on the last 10 digits).
+ */
+export async function getPatientDetail(sembleId: string, user: CurrentUser) {
+  const db = getDb();
+  const [patient] = await db.select().from(semblePatients).where(eq(semblePatients.sembleId, sembleId));
+  if (!patient) return null;
+
+  const mine = eq(sembleBookings.patientSembleId, sembleId);
+  const now = new Date();
+  const [[stats], upcoming, recent, clinicians] = await Promise.all([
+    db
+      .select({
+        total: sql<number>`count(*) filter (where not ${sembleBookings.deleted})`.mapWith(Number),
+        upcoming: sql<number>`count(*) filter (where not ${sembleBookings.deleted} and ${sembleBookings.startsAt} >= ${now})`.mapWith(Number),
+        attended: sql<number>`count(*) filter (where not ${sembleBookings.deleted} and ${sembleBookings.startsAt} < ${now})`.mapWith(Number),
+        cancelled: sql<number>`count(*) filter (where ${sembleBookings.deleted})`.mapWith(Number),
+        firstVisit: sql<Date | null>`min(${sembleBookings.startsAt}) filter (where not ${sembleBookings.deleted})`.mapWith((v) => (v ? new Date(v) : null)),
+        lastVisit: sql<Date | null>`max(${sembleBookings.startsAt}) filter (where not ${sembleBookings.deleted} and ${sembleBookings.startsAt} < ${now})`.mapWith((v) => (v ? new Date(v) : null)),
+      })
+      .from(sembleBookings)
+      .where(mine),
+    db
+      .select(bookingSummaryFields)
+      .from(sembleBookings)
+      .where(and(mine, gte(sembleBookings.startsAt, now)))
+      .orderBy(asc(sembleBookings.startsAt))
+      .limit(10),
+    db
+      .select(bookingSummaryFields)
+      .from(sembleBookings)
+      .where(and(mine, lt(sembleBookings.startsAt, now)))
+      .orderBy(desc(sembleBookings.startsAt))
+      .limit(10),
+    db
+      .select({ name: sembleBookings.doctorName, n: count() })
+      .from(sembleBookings)
+      .where(and(mine, eq(sembleBookings.deleted, false), isNotNull(sembleBookings.doctorName)))
+      .groupBy(sembleBookings.doctorName)
+      .orderBy(desc(count()))
+      .limit(5),
+  ]);
+
+  // Calls (Xelion data already in the CRM; nothing is asked from Xelion here).
+  let callInfo: { total: number; recent: { id: string; startedAt: Date; direction: "inbound" | "outbound"; outcome: string; durationSec: number | null; handledBy: string | null }[] } | null = null;
+  const scope = callsScope(user);
+  const tails = [...new Set(patient.phoneSearch.split(" ").filter((d) => d.length >= 9).map((d) => d.slice(-10)))];
+  if (scope) {
+    callInfo = { total: 0, recent: [] };
+    if (tails.length) {
+      const digitsOf = (col: typeof calls.fromNumber | typeof calls.toNumber) => sql`right(regexp_replace(coalesce(${col}, ''), '[^0-9]', '', 'g'), 10)`;
+      const matches = or(
+        sql`${digitsOf(calls.fromNumber)} in (${sql.join(tails.map((t) => sql`${t}`), sql`, `)})`,
+        sql`${digitsOf(calls.toNumber)} in (${sql.join(tails.map((t) => sql`${t}`), sql`, `)})`,
+      );
+      const where = and(matches, scopeWhere(user, scope));
+      const [[{ total }], recentCalls] = await Promise.all([
+        db.select({ total: count() }).from(calls).where(where),
+        db
+          .select({ id: calls.id, startedAt: calls.startedAt, direction: calls.direction, outcome: calls.outcome, durationSec: calls.durationSec, handledBy: calls.xelionUserName })
+          .from(calls)
+          .where(where)
+          .orderBy(desc(calls.startedAt))
+          .limit(5),
+      ]);
+      callInfo = { total, recent: recentCalls };
+    }
+  }
+
+  return { patient, stats: stats!, upcoming, recent, clinicians, calls: callInfo };
+}
+
+export type PatientDetail = NonNullable<Awaited<ReturnType<typeof getPatientDetail>>>;
 
 // ------------------------------------------------------------------ settings dashboard
 
@@ -298,7 +499,7 @@ function logWhere(kind: LogKindFilter): SQL | undefined {
     case "error":
       return eq(sembleSyncLog.ok, false);
     case "other":
-      return inArray(sembleSyncLog.kind, ["worker", "connection_test"]);
+      return inArray(sembleSyncLog.kind, ["worker", "connection_test", "booking_check"]);
     default:
       return undefined;
   }

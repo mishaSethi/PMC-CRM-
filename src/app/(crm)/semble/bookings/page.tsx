@@ -5,18 +5,24 @@ import { io } from "next/cache";
 import Link from "next/link";
 import { Suspense } from "react";
 import { PageHeader } from "@/components/page-header";
+import { bookingStatus, withParams } from "@/components/semble/format";
+import { DialogLoading, PatientDialog } from "@/components/semble/patient-dialog";
 import { AccessDenied, PanelSkeleton } from "@/components/settings/panel";
 import { buttonClass, inputClass } from "@/components/ui/styles";
 import { can, requireUser } from "@/lib/auth/dal";
 import { formatDateTime } from "@/lib/format";
+import { ukNumber } from "@/lib/phone";
 import {
   BOOKING_PERIODS,
   BOOKING_STATES,
+  bookingCounts,
+  bookingFilterOptions,
   listBookings,
   PAGE_SIZE,
   parseBookingFilters,
   patientName,
   type BookingFilters,
+  type BookingState,
 } from "@/modules/semble/service";
 import { getSettings } from "@/modules/settings/service";
 
@@ -27,7 +33,7 @@ export default function Page({ searchParams }: PageProps<"/semble/bookings">) {
     <>
       <PageHeader
         title="Semble Bookings"
-        description="Read-only copy of patient bookings in Semble. The CRM never creates, moves or cancels bookings; do that in Semble itself."
+        description="Read-only copy of patient bookings in Semble. Click a patient's name to see their details. The CRM never creates, moves or cancels bookings; do that in Semble itself."
         icon={CalendarCheck}
       />
       <Suspense fallback={<PanelSkeleton rows={8} />}>
@@ -37,45 +43,84 @@ export default function Page({ searchParams }: PageProps<"/semble/bookings">) {
   );
 }
 
-const STATUS_STYLE: Record<string, string> = {
-  confirmed: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  pending: "bg-amber-50 text-amber-800 ring-amber-200",
-  processing: "bg-sky-50 text-sky-700 ring-sky-200",
-  failed: "bg-rose-50 text-rose-700 ring-rose-200",
-  cancelled: "bg-slate-100 text-slate-600 ring-slate-200",
-};
+/** The filter values as URL parameters (undefined = not set). */
+function params(f: BookingFilters, view?: string): Record<string, string | undefined> {
+  return {
+    period: f.period,
+    from: f.period === "custom" ? f.from : undefined,
+    to: f.period === "custom" ? f.to : undefined,
+    state: f.state === "active" ? undefined : f.state,
+    clinician: f.clinician,
+    location: f.location,
+    patient: f.patient,
+    q: f.q,
+    page: String(f.page),
+    view,
+  };
+}
+
+const TILES: { state: BookingState; label: string; tone: string }[] = [
+  { state: "active", label: "All except cancelled", tone: "text-slate-900" },
+  { state: "confirmed", label: "Confirmed", tone: "text-emerald-700" },
+  { state: "awaiting", label: "Awaiting payment", tone: "text-amber-700" },
+  { state: "cancelled", label: "Cancelled", tone: "text-slate-600" },
+];
 
 async function BookingsSection({ searchParams }: { searchParams: PageProps<"/semble/bookings">["searchParams"] }) {
   const user = await requireUser();
-  // Cache Components: this section reads the current time ("in 3 min", upcoming bookings), so render it per request.
+  // Cache Components: this section reads the current time (upcoming, today, …), so render it per request.
   await io();
   if (!can(user, "semble.read")) return <AccessDenied />;
   const [sp, settings] = await Promise.all([searchParams, getSettings()]);
   const tz = settings["general.timezone"];
   const f = parseBookingFilters(sp);
-  const [{ rows, total }, forPatient] = await Promise.all([listBookings(f, tz), f.patient ? patientName(f.patient) : null]);
+  const view = (Array.isArray(sp.view) ? sp.view[0] : sp.view)?.slice(0, 100) || undefined;
+  const [{ rows, total }, counts, options, forPatient] = await Promise.all([
+    listBookings(f, tz),
+    bookingCounts(f, tz),
+    bookingFilterOptions(),
+    f.patient ? patientName(f.patient) : null,
+  ]);
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const href = (extra: Partial<BookingFilters>) => {
-    const p = new URLSearchParams();
-    const v = { period: f.period, state: f.state, patient: f.patient, q: f.q, ...extra };
-    for (const [k, val] of Object.entries(v)) if (val !== undefined && val !== "" && !(k === "page" && val === 1)) p.set(k, String(val));
-    return `/semble/bookings?${p}`;
-  };
+  const current = params(f, view);
+  const href = (changes: Record<string, string | number | undefined>) => withParams("/semble/bookings", current, changes);
 
   return (
     <div className="space-y-6">
       {f.patient && (
         <p className="rounded-xl bg-brand-50 px-4 py-3 text-sm text-brand-900 ring-1 ring-inset ring-brand-100">
-          Showing bookings for <strong>{forPatient ?? "patient " + f.patient}</strong>.{" "}
+          Showing bookings for{" "}
+          <Link href={href({ view: f.patient })} scroll={false} className="font-semibold underline">
+            {forPatient ?? `patient ${f.patient}`}
+          </Link>
+          .{" "}
           <Link href={href({ patient: undefined, period: "upcoming", page: 1 })} className="font-semibold underline">
             Show all patients
           </Link>
         </p>
       )}
+
+      {/* Status tiles – click to filter */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {TILES.map((t) => (
+          <Link
+            key={t.state}
+            href={href({ state: t.state === "active" ? undefined : t.state, page: 1, view: undefined })}
+            className={clsx(
+              "rounded-2xl border bg-white p-4 shadow-sm transition hover:border-brand-300",
+              f.state === t.state ? "border-brand-500 ring-2 ring-brand-200" : "border-slate-200",
+            )}
+          >
+            <p className="text-xs font-medium text-slate-500">{t.label}</p>
+            <p className={clsx("mt-1 text-2xl font-semibold tabular-nums", t.tone)}>{counts[t.state].toLocaleString("en-GB")}</p>
+          </Link>
+        ))}
+      </div>
+
       <form method="get" action="/semble/bookings" className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         {f.patient && <input type="hidden" name="patient" value={f.patient} />}
         <label className="min-w-56 flex-1">
-          <span className="block text-xs font-medium text-slate-600">Search patient, clinician, appointment, location</span>
+          <span className="block text-xs font-medium text-slate-600">Search patient, appointment, reference</span>
           <input name="q" defaultValue={f.q} className={clsx(inputClass, "mt-1")} />
         </label>
         <label>
@@ -89,11 +134,41 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
           </select>
         </label>
         <label>
-          <span className="block text-xs font-medium text-slate-600">Bookings</span>
+          <span className="block text-xs font-medium text-slate-600">From</span>
+          <input type="date" name="from" defaultValue={f.from} className={clsx(inputClass, "mt-1")} title="Used with “Custom dates…”" />
+        </label>
+        <label>
+          <span className="block text-xs font-medium text-slate-600">To</span>
+          <input type="date" name="to" defaultValue={f.to} className={clsx(inputClass, "mt-1")} title="Used with “Custom dates…”" />
+        </label>
+        <label>
+          <span className="block text-xs font-medium text-slate-600">Status</span>
           <select name="state" defaultValue={f.state} className={clsx(inputClass, "mt-1")}>
             {Object.entries(BOOKING_STATES).map(([k, v]) => (
               <option key={k} value={k}>
                 {v}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className="block text-xs font-medium text-slate-600">Clinician</span>
+          <select name="clinician" defaultValue={f.clinician ?? ""} className={clsx(inputClass, "mt-1 max-w-48")}>
+            <option value="">All</option>
+            {options.clinicians.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className="block text-xs font-medium text-slate-600">Location</span>
+          <select name="location" defaultValue={f.location ?? ""} className={clsx(inputClass, "mt-1 max-w-48")}>
+            <option value="">All</option>
+            {options.locations.map((l) => (
+              <option key={l} value={l}>
+                {l}
               </option>
             ))}
           </select>
@@ -104,13 +179,14 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
         <Link href="/semble/bookings" className={buttonClass("secondary")}>
           Reset
         </Link>
+        <p className="w-full text-xs text-slate-500">To pick your own dates, choose “Custom dates…” under When and fill in From and/or To.</p>
       </form>
 
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         {rows.length === 0 ? (
           <div className="px-6 py-14 text-center">
             <p className="text-sm font-semibold text-slate-900">No bookings found</p>
-            <p className="mt-1 text-sm text-slate-600">Try another period or clear the filters. If nothing has been imported yet, start the import in Settings → Semble integration.</p>
+            <p className="mt-1 text-sm text-slate-600">Try another period or status, or clear the filters.</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -119,6 +195,7 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
                 <tr>
                   <th className="px-4 py-3">Date &amp; time</th>
                   <th className="px-4 py-3">Patient</th>
+                  <th className="px-4 py-3">Phone</th>
                   <th className="px-4 py-3">Appointment</th>
                   <th className="px-4 py-3">Clinician</th>
                   <th className="px-4 py-3">Location</th>
@@ -127,19 +204,30 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {rows.map((b) => {
-                  const status = b.deleted ? "cancelled" : (b.status ?? "confirmed");
+                  const s = bookingStatus(b);
                   return (
                     <tr key={b.sembleId} className={clsx("align-top hover:bg-slate-50/60", b.deleted && "text-slate-500")}>
                       <td className="whitespace-nowrap px-4 py-3 tabular-nums">{formatDateTime(b.startsAt, tz)}</td>
                       <td className="px-4 py-3">
                         {b.patientSembleId ? (
-                          <Link href={href({ patient: b.patientSembleId, period: "all", page: 1 })} className="font-medium text-slate-900 hover:text-brand-700">
+                          <Link href={href({ view: b.patientSembleId })} scroll={false} className="font-medium text-brand-700 hover:underline">
                             {b.patientName ?? "Unknown patient"}
                           </Link>
                         ) : (
                           <span className="font-medium">{b.patientName ?? "—"}</span>
                         )}
-                        {b.patientPhones?.[0] && <p className="text-xs tabular-nums text-slate-500">{b.patientPhones[0].number}</p>}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 tabular-nums">
+                        {b.patientPhones && b.patientPhones.length > 0
+                          ? b.patientPhones.map((ph, i) => (
+                              <p key={i}>
+                                <a href={`tel:${ph.number.replace(/\s/g, "")}`} className="text-slate-700 hover:text-brand-700 hover:underline">
+                                  {ukNumber(ph.number)}
+                                </a>
+                                {ph.type && <span className="ml-1.5 text-xs text-slate-400">{ph.type}</span>}
+                              </p>
+                            ))
+                          : "—"}
                       </td>
                       <td className="px-4 py-3">
                         {b.appointmentTitle ?? "—"}
@@ -148,7 +236,7 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
                       <td className="px-4 py-3">{b.doctorName ?? "—"}</td>
                       <td className="px-4 py-3">{b.locationName ?? "—"}</td>
                       <td className="px-4 py-3">
-                        <span className={clsx("rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ring-1 ring-inset", STATUS_STYLE[status] ?? STATUS_STYLE.cancelled)}>{status}</span>
+                        <span className={clsx("whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset", s.className)}>{s.label}</span>
                         {b.deleted && b.cancellationReason && <p className="mt-1 text-xs text-slate-500">{b.cancellationReason}</p>}
                         {b.reference && <p className="mt-1 text-xs text-slate-500">Ref {b.reference}</p>}
                       </td>
@@ -166,12 +254,12 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
             </span>
             <div className="flex gap-2">
               {f.page > 1 && (
-                <Link href={href({ page: f.page - 1 })} className={buttonClass("secondary")}>
+                <Link href={href({ page: f.page - 1, view: undefined })} className={buttonClass("secondary")}>
                   Previous
                 </Link>
               )}
               {f.page < pages && (
-                <Link href={href({ page: f.page + 1 })} className={buttonClass("secondary")}>
+                <Link href={href({ page: f.page + 1, view: undefined })} className={buttonClass("secondary")}>
                   Next
                 </Link>
               )}
@@ -179,6 +267,12 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
           </div>
         )}
       </section>
+
+      {view && (
+        <Suspense fallback={<DialogLoading />}>
+          <PatientDialog sembleId={view} user={user} timeZone={tz} closeHref={href({ view: undefined })} />
+        </Suspense>
+      )}
     </div>
   );
 }

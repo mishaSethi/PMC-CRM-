@@ -98,3 +98,26 @@ describe("Semble mapper", () => {
     expect(() => mapBooking({ id: "b2", start: null })).toThrow(UnreadableRecordError);
   });
 });
+
+describe("Semble screen helpers", async () => {
+  const { ageOn, bookingStatus, withParams } = await import("@/components/semble/format");
+
+  it("works out age on a given day", () => {
+    expect(ageOn("1980-12-05", "2026-12-05")).toBe(46);
+    expect(ageOn("1980-12-06", "2026-12-05")).toBe(45);
+    expect(ageOn(null, "2026-12-05")).toBeNull();
+  });
+
+  it("labels booking statuses in plain words", () => {
+    expect(bookingStatus({ deleted: false, status: "confirmed" }).label).toBe("Confirmed");
+    expect(bookingStatus({ deleted: false, status: null }).label).toBe("Confirmed");
+    expect(bookingStatus({ deleted: false, status: "processing" }).label).toBe("Awaiting payment");
+    expect(bookingStatus({ deleted: true, status: "confirmed" }).label).toBe("Cancelled");
+  });
+
+  it("builds links that keep filters and open/close the popup", () => {
+    const current = { q: "smith", show: "upcoming", page: "2", view: undefined };
+    expect(withParams("/semble/patients", current, { view: "p1" })).toBe("/semble/patients?q=smith&show=upcoming&page=2&view=p1");
+    expect(withParams("/semble/patients", { ...current, view: "p1" }, { view: undefined, page: 1 })).toBe("/semble/patients?q=smith&show=upcoming");
+  });
+});

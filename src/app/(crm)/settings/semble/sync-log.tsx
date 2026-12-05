@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { AlertTriangle, CheckCircle2, Download, PauseCircle, Plug, Power, RefreshCw, XCircle, type LucideIcon } from "lucide-react";
+import { AlertTriangle, CalendarCheck, CheckCircle2, Download, PauseCircle, Plug, Power, RefreshCw, XCircle, type LucideIcon } from "lucide-react";
 import { io } from "next/cache";
 import Link from "next/link";
 import { SettingsPanel } from "@/components/settings/panel";
@@ -255,6 +255,20 @@ function toItems(rows: SyncLogRow[]): Item[] {
           tone: r.ok ? "green" : "red",
           text: r.ok ? `${who ?? "Someone"} tested the connection to Semble – it worked.` : `A connection test to Semble failed: ${plainError(r.detail)}`,
           note: null,
+        });
+        break;
+      }
+      case "booking_check": {
+        // detail: "Booking check (full|recent): N calls checked, M with a confirmed booking, +A new, -R removed"
+        const m = /\((full|recent)\): ([\d,]+) calls checked, ([\d,]+) with a confirmed booking, \+([\d,]+) new, -([\d,]+) removed/.exec(r.detail ?? "");
+        items.push({
+          ...base,
+          icon: CalendarCheck,
+          tone: r.ok ? (m && (m[4] !== "0" || m[5] !== "0") ? "green" : "grey") : "red",
+          text: m
+            ? `Matched calls with confirmed Semble bookings – ${m[1] === "full" ? "all" : "recent"} ${m[2]} calls checked, ${m[4]} newly marked "Confirmed Booking"${m[5] !== "0" ? `, ${m[5]} cleared (booking cancelled or no longer matching)` : ""}.`
+            : (r.detail ?? "Booking check"),
+          note: m ? `${m[3]} calls in this check have a confirmed booking.` : null,
         });
         break;
       }

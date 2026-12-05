@@ -3,9 +3,10 @@ import "server-only";
 import { and, count, desc, eq, gte, ilike, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import { cacheLife } from "next/cache";
 import { getDb } from "@/db/client";
-import { calls, teamMembers } from "@/db/schema";
+import { callBookingMatches, calls, sembleBookings, teamMembers } from "@/db/schema";
 import type { CurrentUser } from "@/lib/auth/dal";
 import { addDays, formatDayRange, parseDay, startOfDayIn, todayIn } from "@/lib/dates";
+import { MAX_PATIENTS_PER_NUMBER } from "@/modules/booking-match/verify";
 import { resolveScope, type Scope } from "@/lib/rbac/permissions";
 
 /**
@@ -156,8 +157,18 @@ export async function listCalls(user: CurrentUser, scope: Scope, f: CallFilters,
         xelionUserName: calls.xelionUserName,
         phoneLineName: calls.phoneLineName,
         recordingAvailable: calls.recordingAvailable,
+        /** Set when the call led to a confirmed Semble booking (see modules/booking-match). */
+        booking: {
+          patientId: callBookingMatches.patientSembleId,
+          startsAt: callBookingMatches.bookingStartsAt,
+          appointment: sembleBookings.appointmentTitle,
+          location: sembleBookings.locationName,
+        },
+        bookingConfirmed: sql<boolean>`${callBookingMatches.callId} is not null`,
       })
       .from(calls)
+      .leftJoin(callBookingMatches, eq(callBookingMatches.callId, calls.id))
+      .leftJoin(sembleBookings, eq(sembleBookings.sembleId, callBookingMatches.bookingSembleId))
       .where(where)
       .orderBy(desc(calls.startedAt), desc(calls.id))
       .limit(PAGE_SIZE)
@@ -246,3 +257,56 @@ export function parseCallFilters(sp: Record<string, string | string[] | undefine
   };
 }
 
+
+// ------------------------------------------------------------------ Semble patients for calls
+
+/** National digits without +44 / leading zeros – the same form as Semble's phone_search (and booking-match). */
+export function customerPhoneKey(n: string | null): string | null {
+  const d = (n ?? "").replace(/\D/g, "").replace(/^(44|0+)/, "");
+  return d.length >= 9 ? d : null;
+}
+
+/** The clinic's own numbers (number patients ring, caller ID we show), which are never a patient's. */
+async function clinicNumberKeys(): Promise<string[]> {
+  "use cache";
+  cacheLife("hours");
+  const { rows } = await getDb().execute(sql`
+    select distinct regexp_replace(regexp_replace(coalesce(case when direction = 'inbound' then to_number else from_number end, ''), '\\D', '', 'g'), '^(44|0+)', '') as phone
+    from calls
+  `);
+  return rows.map((r) => String(r.phone)).filter(Boolean);
+}
+
+export type CallPatient = { id: string; name: string };
+
+/**
+ * The Semble patients each call's customer number belongs to (incoming: the
+ * caller; outgoing: the number dialled), whether or not they booked. Same
+ * rules as the booking check: exact number, not a clinic number, and on at most
+ * MAX_PATIENTS_PER_NUMBER patients. Reads the CRM's copy of Semble only.
+ */
+export async function semblePatientsForCalls(rows: Pick<CallRow, "id" | "direction" | "fromNumber" | "toNumber">[]): Promise<Map<string, CallPatient[]>> {
+  const keyOf = new Map(rows.map((r) => [r.id, customerPhoneKey(r.direction === "inbound" ? r.fromNumber : r.toNumber)]));
+  const clinic = new Set(await clinicNumberKeys());
+  const phones = [...new Set([...keyOf.values()].filter((p): p is string => p !== null && !clinic.has(p)))];
+  const out = new Map<string, CallPatient[]>();
+  if (phones.length === 0) return out;
+
+  const { rows: found } = await getDb().execute(sql`
+    select ph as phone, p.semble_id as id, coalesce(nullif(p.full_name, ''), trim(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, '')), 'Unnamed patient') as name
+    from semble_patients p, unnest(string_to_array(p.phone_search, ' ')) as ph
+    where ph = any(${phones}::text[])
+    order by p.last_name, p.first_name
+  `);
+  const byPhone = new Map<string, CallPatient[]>();
+  for (const f of found) {
+    const list = byPhone.get(String(f.phone)) ?? [];
+    list.push({ id: String(f.id), name: String(f.name) });
+    byPhone.set(String(f.phone), list);
+  }
+  for (const [callId, phone] of keyOf) {
+    const list = phone ? byPhone.get(phone) : undefined;
+    if (list && list.length <= MAX_PATIENTS_PER_NUMBER) out.set(callId, list);
+  }
+  return out;
+}

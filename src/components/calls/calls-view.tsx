@@ -1,11 +1,24 @@
 import clsx from "clsx";
-import { ArrowDownLeft, ArrowUpRight, MapPin, PhoneCall, PhoneMissed } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, CalendarCheck, MapPin, PhoneCall, PhoneMissed, UserRound } from "lucide-react";
 import Link from "next/link";
+import { Suspense } from "react";
+import { DialogLoading, PatientDialog } from "@/components/semble/patient-dialog";
 import { inputClass, buttonClass } from "@/components/ui/styles";
-import type { CurrentUser } from "@/lib/auth/dal";
+import { can, type CurrentUser } from "@/lib/auth/dal";
 import { todayIn } from "@/lib/dates";
 import { formatDateTime } from "@/lib/format";
-import { callStats, listCalls, listPhoneLineNames, OUTCOMES, PAGE_SIZE, periodLabel, periodParams, type CallFilters } from "@/modules/calls/service";
+import {
+  callStats,
+  listCalls,
+  listPhoneLineNames,
+  OUTCOMES,
+  PAGE_SIZE,
+  periodLabel,
+  periodParams,
+  semblePatientsForCalls,
+  type CallFilters,
+  type CallPatient,
+} from "@/modules/calls/service";
 import type { Scope } from "@/lib/rbac/permissions";
 import { DateRangePicker } from "./date-range-picker";
 import { RecordingPlayer } from "./recording-player";
@@ -34,6 +47,7 @@ function phone(n: string | null): string {
   return d.startsWith("07") ? `${d.slice(0, 5)} ${d.slice(5)}` : d.startsWith("02") ? `${d.slice(0, 3)} ${d.slice(3, 7)} ${d.slice(7)}` : `${d.slice(0, 5)} ${d.slice(5)}`;
 }
 
+/** The clinic side of a call (To on incoming, From on outgoing) shows only the number: its name is the line or location. */
 function Party({ number, name }: { number: string | null; name: string | null }) {
   return (
     <div className="min-w-0">
@@ -66,15 +80,22 @@ type Props = {
   fixedOutcome?: "missed";
   /** All Calls page: the call analysis, shown under the filters in place of the summary tiles. */
   insights?: React.ReactNode;
+  /** All Calls page: show the Booking column ("Confirmed Booking" or blank) and the Semble patient column. */
+  showBooking?: boolean;
+  /** Semble patient id whose details are open in the popup (?patient=). */
+  openPatient?: string;
 };
 
-export async function CallsView({ user, scope, filters, timeZone, basePath, fixedOutcome, insights }: Props) {
+export async function CallsView({ user, scope, filters, timeZone, basePath, fixedOutcome, insights, showBooking, openPatient }: Props) {
   const [stats, { rows, total }, lines] = await Promise.all([
     insights ? null : callStats(user, scope, filters, timeZone),
     listCalls(user, scope, filters, timeZone),
     listPhoneLineNames(),
   ]);
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  // Semble patient details are shown only to users allowed to see Semble data.
+  const showPatients = Boolean(showBooking && can(user, "semble.read"));
+  const patients = showPatients ? await semblePatientsForCalls(rows) : new Map<string, CallPatient[]>();
 
   const query = (extra: Partial<Record<string, string | number | undefined>>) => {
     const p = new URLSearchParams();
@@ -90,6 +111,8 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
     for (const [k, v] of Object.entries(base)) if (v !== undefined && v !== "") p.set(k, String(v));
     return `${basePath}?${p}`;
   };
+  /** Opens (or, with undefined, closes) the patient popup, keeping the current filters and page. */
+  const patientHref = (id: string | undefined) => query({ page: filters.page > 1 ? filters.page : undefined, patient: id });
 
   return (
     <div className="space-y-6">
@@ -185,6 +208,8 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                   <th className="px-4 py-3">Duration</th>
                   <th className="px-4 py-3">Handled by</th>
                   <th className="px-4 py-3">Location</th>
+                  {showBooking && <th className="px-4 py-3">Booking</th>}
+                  {showPatients && <th className="px-4 py-3">Semble patient</th>}
                   <th className="px-4 py-3">Recording</th>
                 </tr>
               </thead>
@@ -202,10 +227,10 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                       </div>
                     </td>
                     <td className="px-4 py-3">
-                      <Party number={c.fromNumber} name={c.fromName} />
+                      <Party number={c.fromNumber} name={c.direction === "outbound" ? null : c.fromName} />
                     </td>
                     <td className="px-4 py-3">
-                      <Party number={c.toNumber} name={c.toName} />
+                      <Party number={c.toNumber} name={c.direction === "inbound" ? null : c.toName} />
                     </td>
                     <td className="px-4 py-3">
                       <span className={clsx("rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset", OUTCOME_STYLE[c.outcome])}>{OUTCOMES[c.outcome]}</span>
@@ -222,6 +247,57 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                         <span className="text-slate-400">—</span>
                       )}
                     </td>
+                    {showBooking && (
+                      <td className="whitespace-nowrap px-4 py-3">
+                        {c.bookingConfirmed &&
+                          (() => {
+                            const tip = [
+                              "Confirmed booking in Semble",
+                              c.booking.startsAt ? `Appointment: ${formatDateTime(c.booking.startsAt, timeZone)}` : null,
+                              c.booking.appointment,
+                              c.booking.location,
+                              showPatients && c.booking.patientId ? "Click to see the patient's details" : null,
+                            ]
+                              .filter(Boolean)
+                              .join("\n");
+                            const badge = "inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200";
+                            return showPatients && c.booking.patientId ? (
+                              <Link href={patientHref(c.booking.patientId)} scroll={false} title={tip} className={clsx(badge, "hover:bg-emerald-100")}>
+                                <CalendarCheck className="size-3" aria-hidden />
+                                Confirmed Booking
+                              </Link>
+                            ) : (
+                              <span title={tip} className={badge}>
+                                <CalendarCheck className="size-3" aria-hidden />
+                                Confirmed Booking
+                              </span>
+                            );
+                          })()}
+                      </td>
+                    )}
+                    {showPatients && (
+                      <td className="px-4 py-3">
+                        {(patients.get(c.id) ?? []).length > 0 ? (
+                          <ul className="space-y-1">
+                            {patients.get(c.id)!.map((p) => (
+                              <li key={p.id}>
+                                <Link
+                                  href={patientHref(p.id)}
+                                  scroll={false}
+                                  className="inline-flex items-center gap-1 whitespace-nowrap font-medium text-brand-700 hover:text-brand-800 hover:underline"
+                                  title="View this patient's details from Semble"
+                                >
+                                  <UserRound className="size-3.5 text-slate-400" aria-hidden />
+                                  {p.name}
+                                </Link>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                    )}
                     <td className="px-4 py-3">{c.recordingAvailable ? <RecordingPlayer callId={c.id} /> : <span className="text-xs text-slate-400">None</span>}</td>
                   </tr>
                 ))}
@@ -249,6 +325,11 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
           </div>
         )}
       </section>
+      {showPatients && openPatient && (
+        <Suspense fallback={<DialogLoading />}>
+          <PatientDialog sembleId={openPatient} user={user} timeZone={timeZone} closeHref={patientHref(undefined)} />
+        </Suspense>
+      )}
     </div>
   );
 }

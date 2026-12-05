@@ -6,3 +6,4 @@ export * from "./config";
 export * from "./auth";
 export * from "./calls";
 export * from "./semble";
+export * from "./booking-matches";

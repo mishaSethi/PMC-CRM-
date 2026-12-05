@@ -233,7 +233,7 @@ export async function importStep(client: SembleClient): Promise<ImportStepResult
 // ------------------------------------------------------------------ sync log
 
 export type LogEntry = {
-  kind: "poll" | "import_patients" | "import_bookings" | "error" | "worker" | "connection_test";
+  kind: "poll" | "import_patients" | "import_bookings" | "error" | "worker" | "connection_test" | "booking_check";
   ok?: boolean;
   startedAt: Date;
   finishedAt?: Date;

@@ -10,7 +10,10 @@
  *     approved in Settings → Semble, or while the sync is paused there;
  *   - polls Semble for changed patients and bookings every SEMBLE_POLL_INTERVAL_SECONDS;
  *   - while a full import is running, imports one page at a time (progress
- *     is saved, so a restart continues where it was).
+ *     is saved, so a restart continues where it was);
+ *   - after each poll, re-checks which calls led to a confirmed Semble booking
+ *     (recent calls each time, all calls at start-up and every 6 hours). This
+ *     only reads the CRM's own copy of Semble data.
  * Only one Semble worker runs at a time (PostgreSQL advisory lock).
  */
 import { closeDb, getPool } from "@/db/client";
@@ -18,11 +21,13 @@ import { assertProcessorApproved, ProcessorNotApprovedError } from "@/integratio
 import { SembleClient } from "@/integrations/semble/client";
 import { errorReason, getSyncState, importStep, pollChanges, pruneLog, recordError, updateSyncState, writeLog } from "@/integrations/semble/sync";
 import { getEnv } from "@/lib/env";
+import { BOOKING_WINDOW_DAYS, verifyCallBookings } from "@/modules/booking-match/verify";
 
 const IDLE_MS = 15_000;
 const PAGE_GAP_MS = 1_000; // pause between import pages, to stay gentle on Semble's rate limits
 const MAX_BACKOFF_MS = 10 * 60_000;
 const LOCK_KEY = 784_311_002; // arbitrary constant identifying the Semble worker lock
+const FULL_BOOKING_CHECK_MS = 6 * 60 * 60_000; // re-check every call (catches cancelled older bookings)
 
 let stopping = false;
 let wake: (() => void) | null = null;
@@ -61,6 +66,7 @@ async function main() {
 
   const client = new SembleClient();
   let lastPollAt = 0;
+  let lastFullBookingCheck = 0;
   let backoff = 0;
   /** What the worker was doing when an error happened, for the log. */
   let phase = "starting";
@@ -108,6 +114,25 @@ async function main() {
         });
         await pruneLog();
         log(`poll: ${r.patients} patients, ${r.bookings} bookings, ${r.skipped} skipped`);
+
+        // Booking verification (local tables only). Recent calls: a new booking can only
+        // follow a call made within the booking window.
+        phase = "matching calls with bookings";
+        phaseStartedAt = new Date();
+        await heartbeat("Matching calls with confirmed bookings");
+        const full = Date.now() - lastFullBookingCheck >= FULL_BOOKING_CHECK_MS;
+        const since = full ? null : new Date(Date.now() - (BOOKING_WINDOW_DAYS + 1) * 86400_000);
+        const v = await verifyCallBookings(since);
+        if (full) lastFullBookingCheck = Date.now();
+        if (full || v.added || v.removed) {
+          const n = (x: number) => x.toLocaleString("en-GB");
+          await writeLog({
+            kind: "booking_check",
+            startedAt: phaseStartedAt,
+            detail: `Booking check (${full ? "full" : "recent"}): ${n(v.checkedCalls)} calls checked, ${n(v.matched)} with a confirmed booking, +${n(v.added)} new, -${n(v.removed)} removed`,
+          });
+        }
+        log(`booking check (${full ? "full" : "recent"}): ${v.matched} matched, +${v.added} / -${v.removed} in ${v.durationMs} ms`);
       }
 
       if (state.patientsStatus === "running" || state.bookingsStatus === "running") {

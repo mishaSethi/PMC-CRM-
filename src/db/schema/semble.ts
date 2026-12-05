@@ -144,7 +144,7 @@ export const sembleSyncLog = pgTable(
   "semble_sync_log",
   {
     id: bigserial({ mode: "number" }).primaryKey(),
-    /** poll | import_patients | import_bookings | error | worker | connection_test */
+    /** poll | import_patients | import_bookings | error | worker | connection_test | booking_check */
     kind: text().notNull(),
     ok: boolean().notNull().default(true),
     startedAt: timestamp({ withTimezone: true }).notNull(),
