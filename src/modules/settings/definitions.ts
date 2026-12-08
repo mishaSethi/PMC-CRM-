@@ -26,10 +26,15 @@ export const SETTING_DEFINITIONS = {
     schema: z.boolean(),
     default: false,
   },
+  "leads.auto_create_from": {
+    description: "Missed calls from this date onwards create a lead automatically (YYYY-MM-DD)",
+    schema: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    default: "2026-12-01",
+  },
   "transcripts.storage_mode": {
     description:
-      "none = never stored; retry_only = kept encrypted only until analysis succeeds; temporary = kept for the approved retention period",
-    schema: z.enum(["none", "retry_only", "temporary"]),
+      "none = never stored (no transcription); retry_only = kept encrypted only until analysis succeeds; temporary = kept for the approved retention period; keep = kept until deleted",
+    schema: z.enum(["none", "retry_only", "temporary", "keep"]),
     default: "none",
   },
   "quality.agent_feedback_visibility": {
@@ -48,7 +53,7 @@ export function parseSetting<K extends SettingKey>(key: K, raw: unknown): Settin
 
 /** Retention categories seeded as drafts with no period until the business approves them. */
 export const RETENTION_CATEGORIES = [
-  { dataCategory: "call_transcripts", description: "Temporary call transcripts (only if transcript storage is enabled)" },
+  { dataCategory: "call_transcripts", description: "Call transcripts (kept when transcript storage is set to keep)" },
   { dataCategory: "evidence_quotes", description: "Short supporting quotes from calls" },
   { dataCategory: "call_analysis", description: "Call summaries and AI-extracted structured fields" },
   { dataCategory: "semble_mirror", description: "Read-only copy of Semble patients and bookings used for matching" },
@@ -74,5 +79,17 @@ export const EXTERNAL_PROCESSORS = [
     name: "Anthropic (Claude)",
     purpose: "AI extraction and analysis of call transcripts",
     dataCategories: ["call_transcripts"],
+  },
+  {
+    key: "transcription:assemblyai",
+    name: "AssemblyAI (EU)",
+    purpose: "Speech-to-text of call recordings, processed on AssemblyAI EU servers; transcripts are deleted there after the CRM reads them",
+    dataCategories: ["call_audio", "call_transcripts"],
+  },
+  {
+    key: "ai:xai",
+    name: "Grok (xAI)",
+    purpose: "AI summary and analysis of call transcripts (payment details blanked out before sending)",
+    dataCategories: ["call_transcripts", "call_analysis"],
   },
 ] as const;

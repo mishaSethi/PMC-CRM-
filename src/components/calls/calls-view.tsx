@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { ArrowDownLeft, ArrowUpRight, CalendarCheck, MapPin, PhoneCall, PhoneMissed, UserRound } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, CalendarCheck, FileText, MapPin, PhoneCall, PhoneMissed, UserRound } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 import { DialogLoading, PatientDialog } from "@/components/semble/patient-dialog";
@@ -12,6 +12,7 @@ import {
   callStats,
   listCalls,
   listPhoneLineNames,
+  missedStats,
   OUTCOMES,
   PAGE_SIZE,
   periodLabel,
@@ -20,7 +21,13 @@ import {
   type CallFilters,
   type CallPatient,
 } from "@/modules/calls/service";
+import { CALLBACK_STATUSES, callbackThreads, type CallbackStatus, type CallbackThread } from "@/modules/calls/callbacks";
 import type { Scope } from "@/lib/rbac/permissions";
+import { HoverCard } from "@/components/ui/hover-card";
+import { ScoreBadge } from "@/components/leads/score-badge";
+import { NOT_BOOKED_REASONS } from "@/modules/analysis/contract";
+import { CallDialog } from "./call-dialog";
+import { CallbackBadge, CallbackDetails } from "./callback-log";
 import { DateRangePicker } from "./date-range-picker";
 import { RecordingPlayer } from "./recording-player";
 
@@ -60,20 +67,38 @@ function Party({ number, name }: { number: string | null; name: string | null })
   );
 }
 
-function Stat({ label, value, tone, note }: { label: string; value: number; tone?: "rose" | "emerald" | "brand"; note?: string }) {
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+type Tone = "rose" | "emerald" | "brand" | "amber" | "sky";
+
+const TONE_TEXT: Record<Tone, string> = {
+  rose: "text-rose-700",
+  emerald: "text-emerald-700",
+  brand: "text-brand-700",
+  amber: "text-amber-800",
+  sky: "text-sky-700",
+};
+
+function Stat({ label, value, tone, note, href, active }: { label: string; value: number; tone?: Tone; note?: string; href?: string; active?: boolean }) {
+  const body = (
+    <>
       <p className="text-xs font-medium text-slate-500">{label}</p>
-      <p
-        className={clsx(
-          "mt-1 text-2xl font-semibold tabular-nums",
-          tone === "rose" ? "text-rose-700" : tone === "emerald" ? "text-emerald-700" : tone === "brand" ? "text-brand-700" : "text-slate-900",
-        )}
-        title={note}
-      >
+      <p className={clsx("mt-1 text-2xl font-semibold tabular-nums", tone ? TONE_TEXT[tone] : "text-slate-900")} title={note}>
         {value.toLocaleString("en-GB")}
       </p>
-    </div>
+    </>
+  );
+  const box = "block rounded-2xl border bg-white p-4 shadow-sm";
+  // A tile with a link filters the list below; pressing the active tile again clears the filter.
+  return href ? (
+    <Link
+      href={href}
+      title={note}
+      aria-current={active ? "true" : undefined}
+      className={clsx(box, "transition hover:border-slate-300", active ? "border-brand-500 ring-1 ring-brand-500" : "border-slate-200")}
+    >
+      {body}
+    </Link>
+  ) : (
+    <div className={clsx(box, "border-slate-200")}>{body}</div>
   );
 }
 
@@ -82,7 +107,7 @@ type Props = {
   scope: Scope;
   filters: CallFilters;
   timeZone: string;
-  basePath: "/leads" | "/calls" | "/calls/missed";
+  basePath: "/calls" | "/calls/missed" | "/calls/analysis";
   /** Missed Calls page: the outcome is fixed and not offered as a filter. */
   fixedOutcome?: "missed";
   /** All Calls page: the call analysis, shown under the filters in place of the summary tiles. */
@@ -91,14 +116,20 @@ type Props = {
   showBooking?: boolean;
   /** Semble patient id whose details are open in the popup (?patient=). */
   openPatient?: string;
+  /** Call whose details (recording, transcript) are open in the popup (?call=). */
+  openCall?: string;
 };
 
-export async function CallsView({ user, scope, filters, timeZone, basePath, fixedOutcome, insights, showBooking, openPatient }: Props) {
-  const [stats, { rows, total }, lines] = await Promise.all([
-    insights ? null : callStats(user, scope, filters, timeZone),
+export async function CallsView({ user, scope, filters, timeZone, basePath, fixedOutcome, insights, showBooking, openPatient, openCall }: Props) {
+  const missedPage = fixedOutcome === "missed";
+  const [stats, missed, { rows, total }, lines] = await Promise.all([
+    insights || missedPage ? null : callStats(user, scope, filters, timeZone),
+    missedPage ? missedStats(user, scope, filters, timeZone) : null,
     listCalls(user, scope, filters, timeZone),
     listPhoneLineNames(),
   ]);
+  // Missed Calls: what happened after each miss (callbacks, the caller ringing again).
+  const threads = missedPage ? await callbackThreads(rows.map((r) => r.id)) : new Map<string, CallbackThread>();
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   // Semble patient details are shown only to users allowed to see Semble data.
   const showPatients = Boolean(showBooking && can(user, "semble.read"));
@@ -113,6 +144,7 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
       recording: filters.recording === undefined ? undefined : filters.recording ? "yes" : "no",
       line: filters.line,
       q: filters.q,
+      callback: missedPage ? filters.callback : undefined,
       ...extra,
     };
     for (const [k, v] of Object.entries(base)) if (v !== undefined && v !== "") p.set(k, String(v));
@@ -130,12 +162,14 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
   ];
   /** Opens (or, with undefined, closes) the patient popup, keeping the current filters and page. */
   const patientHref = (id: string | undefined) => query({ page: filters.page > 1 ? filters.page : undefined, patient: id });
+  /** Opens (or closes) the call details popup the same way. */
+  const callHref = (id: string | undefined) => query({ page: filters.page > 1 ? filters.page : undefined, call: id });
 
   return (
     <div className="space-y-6">
       {/* New calls arrive from Xelion every couple of minutes: keep the cards and list current without a manual refresh. */}
       <AutoRefresh seconds={30} />
-      {stats && (
+      {(stats || missed) && (
       <div className="space-y-3">
       {/* Quick periods for the figures below (the date range filter offers any other range). */}
       <nav className="flex flex-wrap items-center gap-2" aria-label="Period for these figures">
@@ -154,15 +188,40 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
         </div>
         <span className="text-xs text-slate-500">· {periodLabel(filters)}</span>
       </nav>
-      <div className={clsx("grid gap-4 sm:grid-cols-3", showBooking ? "lg:grid-cols-7" : "lg:grid-cols-6")}>
-        <Stat label="Total calls" value={stats.total} />
-        <Stat label="Incoming" value={stats.inbound} />
-        <Stat label="Outgoing" value={stats.outbound} />
-        <Stat label="Answered" value={stats.answered} tone="emerald" />
-        <Stat label="Missed" value={stats.missed} tone="rose" />
-        <Stat label="With recording" value={stats.withRecording} />
-        {showBooking && <Stat label="Bookings" value={stats.booked} tone="brand" note="Calls followed by a confirmed Semble booking" />}
-      </div>
+      {missed ? (
+        <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
+          <Stat label="Missed calls" value={missed.missed} tone="rose" href={query({ callback: undefined })} active={!filters.callback} note="Show all missed calls" />
+          <Stat label="Different callers" value={missed.callers} note="One caller who rang several times counts once (withheld numbers are not counted)" />
+          {(
+            [
+              ["called_back", missed.calledBack, "emerald", "The clinic rang the caller back and they answered"],
+              ["rang_again", missed.rangAgain, "sky", "The caller rang again later and was answered"],
+              ["tried", missed.tried, "amber", "The clinic rang back, but nobody answered yet"],
+              ["none", missed.none, "rose", "Nobody has rung the caller back yet (includes withheld numbers)"],
+            ] as [CallbackStatus, number, Tone, string][]
+          ).map(([key, value, tone, note]) => (
+            <Stat
+              key={key}
+              label={CALLBACK_STATUSES[key]}
+              value={value}
+              tone={tone}
+              note={note}
+              href={query({ callback: filters.callback === key ? undefined : key })}
+              active={filters.callback === key}
+            />
+          ))}
+        </div>
+      ) : stats ? (
+        <div className={clsx("grid gap-4 sm:grid-cols-3", showBooking ? "lg:grid-cols-7" : "lg:grid-cols-6")}>
+          <Stat label="Total calls" value={stats.total} />
+          <Stat label="Incoming" value={stats.inbound} />
+          <Stat label="Outgoing" value={stats.outbound} />
+          <Stat label="Answered" value={stats.answered} tone="emerald" />
+          <Stat label="Missed" value={stats.missed} tone="rose" />
+          <Stat label="With recording" value={stats.withRecording} />
+          {showBooking && <Stat label="Bookings" value={stats.booked} tone="brand" note="Calls followed by a confirmed Semble booking" />}
+        </div>
+      ) : null}
       </div>
       )}
 
@@ -191,6 +250,19 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
             ))}
           </select>
         </label>
+        {missedPage && (
+          <label>
+            <span className="block text-xs font-medium text-slate-600">Callback</span>
+            <select name="callback" defaultValue={filters.callback ?? ""} className={clsx(inputClass, "mt-1")}>
+              <option value="">All</option>
+              {Object.entries(CALLBACK_STATUSES).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {!fixedOutcome && (
           <label>
             <span className="block text-xs font-medium text-slate-600">Result</span>
@@ -244,12 +316,15 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                   <th className="px-4 py-3">From</th>
                   <th className="px-4 py-3">To</th>
                   <th className="px-4 py-3">Result</th>
+                  {missedPage && <th className="px-4 py-3">Callback</th>}
                   <th className="px-4 py-3">Duration</th>
                   <th className="px-4 py-3">Handled by</th>
                   <th className="px-4 py-3">Location</th>
                   {showBooking && <th className="px-4 py-3">Booking</th>}
                   {showPatients && <th className="px-4 py-3">Semble patient</th>}
+                  {!fixedOutcome && <th className="px-4 py-3">AI opportunity</th>}
                   <th className="px-4 py-3">Recording</th>
+                  <th className="px-4 py-3">Details</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -274,6 +349,20 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                     <td className="px-4 py-3">
                       <span className={clsx("rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset", OUTCOME_STYLE[c.outcome])}>{OUTCOMES[c.outcome]}</span>
                     </td>
+                    {missedPage && (
+                      <td className="px-4 py-3">
+                        {threads.get(c.id) ? (
+                          <HoverCard content={<CallbackDetails thread={threads.get(c.id)!} timeZone={timeZone} compact />}>
+                            {/* Opens the call popup, which shows the same log in full. */}
+                            <Link href={callHref(c.id)} scroll={false} className="block rounded-lg hover:opacity-80">
+                              <CallbackBadge thread={threads.get(c.id)!} />
+                            </Link>
+                          </HoverCard>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                    )}
                     <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-700">{duration(c.durationSec)}</td>
                     <td className="px-4 py-3 text-slate-700">{c.xelionUserName ?? <span className="text-slate-400">—</span>}</td>
                     <td className="whitespace-nowrap px-4 py-3">
@@ -292,9 +381,10 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                           (() => {
                             const tip = [
                               "Confirmed booking in Semble",
-                              c.booking.startsAt ? `Appointment: ${formatDateTime(c.booking.startsAt, timeZone)}` : null,
-                              c.booking.appointment,
-                              c.booking.location,
+                              // Appointment details are Semble data: only for users allowed to see Semble.
+                              showPatients && c.booking.startsAt ? `Appointment: ${formatDateTime(c.booking.startsAt, timeZone)}` : null,
+                              showPatients ? c.booking.appointment : null,
+                              showPatients ? c.booking.location : null,
                               showPatients && c.booking.patientId ? "Click to see the patient's details" : null,
                             ]
                               .filter(Boolean)
@@ -337,7 +427,44 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                         )}
                       </td>
                     )}
+                    {!fixedOutcome && (
+                      <td className="max-w-56 px-4 py-3">
+                        {c.outcome === "answered" && !c.bookingConfirmed && c.ai?.score != null ? (
+                          <Link
+                            href={callHref(c.id)}
+                            scroll={false}
+                            title={[c.ai?.opportunity ?? c.ai?.summary, c.ai?.nextAction ? `Next step: ${c.ai?.nextAction}` : null].filter(Boolean).join("\n")}
+                            className="flex items-start gap-1.5 hover:opacity-80"
+                          >
+                            <ScoreBadge score={c.ai?.score ?? null} />
+                            <span className="line-clamp-2 text-xs text-slate-600">
+                              {c.ai?.reason ? (NOT_BOOKED_REASONS[c.ai?.reason as keyof typeof NOT_BOOKED_REASONS] ?? c.ai?.reason) : (c.ai?.opportunity ?? "")}
+                            </span>
+                          </Link>
+                        ) : c.outcome === "answered" && c.bookingConfirmed && c.ai?.summary ? (
+                          <span className="line-clamp-2 text-xs text-slate-500" title={c.ai?.summary}>
+                            {c.ai?.summary}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400">{c.outcome === "answered" && c.transcriptStatus === "completed" ? "Not analysed" : "—"}</span>
+                        )}
+                      </td>
+                    )}
                     <td className="px-4 py-3">{c.recordingAvailable ? <RecordingPlayer callId={c.id} /> : <span className="text-xs text-slate-400">None</span>}</td>
+                    <td className="whitespace-nowrap px-4 py-3">
+                      <Link
+                        href={callHref(c.id)}
+                        scroll={false}
+                        title={c.transcriptStatus === "completed" ? "Open the call and read its transcript" : "Open the call details"}
+                        className={clsx(
+                          "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset",
+                          c.transcriptStatus === "completed" ? "bg-brand-50 text-brand-700 ring-brand-200 hover:bg-brand-100" : "text-slate-600 ring-slate-200 hover:bg-slate-100",
+                        )}
+                      >
+                        <FileText className="size-3" aria-hidden />
+                        {c.transcriptStatus === "completed" ? "Transcript" : "View"}
+                      </Link>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -367,6 +494,11 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
       {showPatients && openPatient && (
         <Suspense fallback={<DialogLoading />}>
           <PatientDialog sembleId={openPatient} user={user} timeZone={timeZone} closeHref={patientHref(undefined)} />
+        </Suspense>
+      )}
+      {openCall && (
+        <Suspense fallback={<DialogLoading />}>
+          <CallDialog callId={openCall} user={user} timeZone={timeZone} closeHref={callHref(undefined)} />
         </Suspense>
       )}
     </div>

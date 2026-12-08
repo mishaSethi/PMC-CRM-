@@ -18,7 +18,9 @@ export type RequestMeta = { ipAddress?: string; userAgent?: string };
 /** Client IP and browser, recorded on sessions and audit entries. */
 export async function getRequestMeta(): Promise<RequestMeta> {
   const h = await headers();
-  const forwarded = h.get("x-forwarded-for")?.split(",")[0]?.trim();
+  // The LAST entry is the one added by our own reverse proxy (it appends the
+  // address it saw). Earlier entries come from the client and can be forged.
+  const forwarded = h.get("x-forwarded-for")?.split(",").at(-1)?.trim();
   const ip = forwarded || h.get("x-real-ip") || undefined;
   return {
     ipAddress: ip?.slice(0, 64),

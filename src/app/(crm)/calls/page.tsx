@@ -33,5 +33,5 @@ async function AllCallsSection({ searchParams }: { searchParams: PageProps<"/cal
   if (!scope) return <AccessDenied />;
   const [sp, settings] = await Promise.all([searchParams, getSettings()]);
   const patient = (Array.isArray(sp.patient) ? sp.patient[0] : sp.patient)?.slice(0, 100) || undefined;
-  return <CallsView user={user} scope={scope} filters={parseCallFilters(sp)} timeZone={settings["general.timezone"]} basePath="/calls" showBooking openPatient={patient} />;
+  return <CallsView user={user} scope={scope} filters={parseCallFilters(sp)} timeZone={settings["general.timezone"]} basePath="/calls" showBooking openPatient={patient} openCall={(Array.isArray(sp.call) ? sp.call[0] : sp.call)?.slice(0, 40) || undefined} />;
 }

@@ -38,6 +38,7 @@ export const NAV_GROUPS: NavGroup[] = [
         children: [
           { label: "All Calls", href: "/calls" },
           { label: "Missed Calls", href: "/calls/missed" },
+          { label: "Call Analysis", href: "/calls/analysis" },
         ],
       },
       {

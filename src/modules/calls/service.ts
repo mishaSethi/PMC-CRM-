@@ -3,11 +3,12 @@ import "server-only";
 import { and, count, desc, eq, gte, ilike, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import { cacheLife } from "next/cache";
 import { getDb } from "@/db/client";
-import { callBookingMatches, calls, sembleBookings, teamMembers } from "@/db/schema";
+import { callAnalyses, callBookingMatches, calls, sembleBookings, teamMembers } from "@/db/schema";
 import type { CurrentUser } from "@/lib/auth/dal";
 import { addDays, formatDayRange, parseDay, startOfDayIn, todayIn } from "@/lib/dates";
 import { MAX_PATIENTS_PER_NUMBER } from "@/modules/booking-match/verify";
 import { resolveScope, type Scope } from "@/lib/rbac/permissions";
+import { CALLBACK_STATUSES, callbackWhere, missedCallbackStats, type CallbackStatus } from "./callbacks";
 
 /**
  * Reading calls imported from Xelion, limited to what the user may see:
@@ -34,6 +35,8 @@ export type CallFilters = {
   line?: string;
   /** Matches caller/receiver number or name, or the Xelion user. */
   q?: string;
+  /** Missed calls only: what happened after the miss (see modules/calls/callbacks). */
+  callback?: CallbackStatus;
   page: number;
 };
 
@@ -118,6 +121,8 @@ export function filterWhereFrom(
   if (end) conditions.push(lt(calls.startedAt, end));
   if (f.direction) conditions.push(eq(calls.direction, f.direction));
   if (withOutcome && f.outcome) conditions.push(eq(calls.outcome, f.outcome));
+  // Like the outcome, left out of the summary figures so every tile stays meaningful.
+  if (withOutcome && f.outcome === "missed" && f.callback) conditions.push(callbackWhere(f.callback, start));
   if (f.recording !== undefined) conditions.push(eq(calls.recordingAvailable, f.recording));
   if (f.line) conditions.push(eq(calls.phoneLineName, f.line));
   const q = f.q?.trim();
@@ -165,9 +170,20 @@ export async function listCalls(user: CurrentUser, scope: Scope, f: CallFilters,
           location: sembleBookings.locationName,
         },
         bookingConfirmed: sql<boolean>`${callBookingMatches.callId} is not null`,
+        /** "completed" when the call has a transcript (see modules/transcripts). */
+        transcriptStatus: sql<"completed" | "failed" | "no_recording" | null>`(select t.status from call_transcripts t where t.call_id = ${calls.id})`,
+        /** AI (Grok) analysis, when there is one (see modules/analysis). */
+        ai: {
+          score: callAnalyses.opportunityScore,
+          reason: callAnalyses.primaryReason,
+          summary: callAnalyses.summary,
+          opportunity: sql<string | null>`${callAnalyses.result}->'opportunity'->>'summary'`,
+          nextAction: sql<string | null>`${callAnalyses.result}->'opportunity'->>'recommendedAction'`,
+        },
       })
       .from(calls)
       .leftJoin(callBookingMatches, eq(callBookingMatches.callId, calls.id))
+      .leftJoin(callAnalyses, and(eq(callAnalyses.callId, calls.id), eq(callAnalyses.status, "completed")))
       .leftJoin(sembleBookings, eq(sembleBookings.sembleId, callBookingMatches.bookingSembleId))
       .where(where)
       .orderBy(desc(calls.startedAt), desc(calls.id))
@@ -195,11 +211,16 @@ export async function callStats(user: CurrentUser, scope: Scope, f: Omit<CallFil
       withRecording: n(sql`${calls.recordingAvailable}`),
       // Calls marked "Confirmed Booking" by the booking check (a confirmed Semble booking followed the call).
       booked: n(sql`exists (select 1 from ${callBookingMatches} m where m.call_id = ${calls.id})`),
-      uniqueCallers: sql<number>`count(distinct ${calls.fromNumber}) filter (where ${calls.direction} = 'inbound')`.mapWith(Number),
     })
     .from(calls)
     .where(where);
   return row!;
+}
+
+/** Missed Calls tiles: what happened after the missed calls in the filters (the callback filter itself is ignored). */
+export async function missedStats(user: CurrentUser, scope: Scope, f: Omit<CallFilters, "page">, timeZone: string) {
+  const { start } = periodRange(f, timeZone);
+  return missedCallbackStats(filterWhere(user, scope, { ...f, outcome: "missed", direction: "inbound", callback: undefined }, timeZone), start);
 }
 
 /** One call, only if the user may see it. */
@@ -227,6 +248,32 @@ export async function listPhoneLineNames(): Promise<string[]> {
   return rows.map((r) => r.name!);
 }
 
+/** Everything the call details popup shows, if the user may see the call. */
+export async function getCallDetailForUser(user: CurrentUser, id: string) {
+  const scope = callsScope(user);
+  if (!scope) return null;
+  const [row] = await getDb()
+    .select({
+      id: calls.id,
+      startedAt: calls.startedAt,
+      direction: calls.direction,
+      outcome: calls.outcome,
+      fromNumber: calls.fromNumber,
+      fromName: calls.fromName,
+      toNumber: calls.toNumber,
+      toName: calls.toName,
+      durationSec: calls.durationSec,
+      xelionUserName: calls.xelionUserName,
+      phoneLineName: calls.phoneLineName,
+      recordingAvailable: calls.recordingAvailable,
+      booked: sql<boolean>`exists (select 1 from call_booking_matches m where m.call_id = ${calls.id})`,
+    })
+    .from(calls)
+    .where(and(eq(calls.id, id), scopeWhere(user, scope)))
+    .limit(1);
+  return row ?? null;
+}
+
 export async function markRecordingMissing(id: string) {
   await getDb()
     .update(calls)
@@ -241,6 +288,7 @@ export function parseCallFilters(sp: Record<string, string | string[] | undefine
   const direction = one("direction");
   const outcome = one("outcome");
   const recording = one("recording");
+  const callback = one("callback");
   const page = Number(one("page"));
   let from = parseDay(one("from"));
   let to = parseDay(one("to"));
@@ -255,6 +303,7 @@ export function parseCallFilters(sp: Record<string, string | string[] | undefine
     recording: recording === "yes" ? true : recording === "no" ? false : defaults.recording,
     line: one("line")?.slice(0, 100) || undefined,
     q: one("q")?.slice(0, 100) || undefined,
+    callback: callback && callback in CALLBACK_STATUSES ? (callback as CallbackStatus) : undefined,
     page: Number.isInteger(page) && page > 0 && page < 100_000 ? page : 1,
   };
 }

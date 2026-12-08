@@ -29,7 +29,7 @@ export function CallsOutcomeDonut({ slices, totalLabel, caption }: { slices: Don
   const total = shown.reduce((a, s) => a + s.value, 0);
   const active = shown.find((s) => s.key === hover);
 
-  if (total === 0) return <p className="py-10 text-center text-sm text-slate-500">No incoming calls in this period.</p>;
+  if (total === 0) return <p className="py-10 text-center text-sm text-slate-500">No calls in this period.</p>;
 
   const lengths = shown.map((s) => (s.value / total) * C);
   const arcs = shown.map((s, i) => ({

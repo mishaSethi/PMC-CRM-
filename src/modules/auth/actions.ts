@@ -1,14 +1,14 @@
 "use server";
 
-import { eq, sql } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getDb } from "@/db/client";
-import { roles, userCredentials, userRoles, users } from "@/db/schema";
+import { auditLogs, roles, userCredentials, userRoles, users } from "@/db/schema";
 import { getDummyHash, hashPassword, verifyPassword } from "@/lib/auth/password";
 import { passwordContainsPersonalInfo, passwordSchema } from "@/lib/auth/password-rules";
 import { endCurrentSession, getRequestMeta, purgeOldSessions, startSession } from "@/lib/auth/session";
-import { LOCKOUT_MINUTES, MAX_FAILED_LOGINS, safeRedirectPath } from "@/lib/auth/tokens";
+import { IP_THROTTLE_MINUTES, LOCKOUT_MINUTES, MAX_FAILED_LOGINS, MAX_FAILED_LOGINS_PER_IP, safeRedirectPath } from "@/lib/auth/tokens";
 import { fieldErrorsOf, type FormState } from "@/lib/form-state";
 import { writeAudit } from "@/modules/audit/service";
 import { getSetupAvailability } from "./setup";
@@ -27,6 +27,24 @@ export async function loginAction(_prev: FormState, formData: FormData): Promise
 
   const db = getDb();
   const meta = await getRequestMeta();
+
+  // Password guessing across many accounts from one address: after too many
+  // failures, refuse before spending a password check (see audit log).
+  if (meta.ipAddress) {
+    const [{ failures }] = await db
+      .select({ failures: sql<number>`count(*)::int` })
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.action, "auth.login_failed"),
+          eq(auditLogs.ipAddress, meta.ipAddress),
+          gt(auditLogs.occurredAt, sql`now() - make_interval(mins => ${IP_THROTTLE_MINUTES})`),
+        ),
+      );
+    if (failures >= MAX_FAILED_LOGINS_PER_IP) {
+      return { error: `Too many failed sign-in attempts from this network. Try again in ${IP_THROTTLE_MINUTES} minutes.` };
+    }
+  }
 
   const [account] = await db
     .select({

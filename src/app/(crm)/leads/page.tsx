@@ -1,24 +1,68 @@
-import { UserSquare2 } from "lucide-react";
+import clsx from "clsx";
+import { Columns3, List, Search, UserSquare2 } from "lucide-react";
 import type { Metadata } from "next";
+import Link from "next/link";
+import { io } from "next/cache";
+import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import { CallsAnalysis } from "@/components/calls/calls-analysis";
-import { CallsView } from "@/components/calls/calls-view";
+import { LeadBoard, type BoardCard } from "@/components/leads/lead-board";
+import { LeadDetail } from "@/components/leads/lead-detail";
+import { ScoreBadge } from "@/components/leads/score-badge";
 import { PageHeader } from "@/components/page-header";
 import { AccessDenied } from "@/components/settings/panel";
-import { requireUser } from "@/lib/auth/dal";
-import { leadsScope, parseCallFilters } from "@/modules/calls/service";
-import { getSettings } from "@/modules/settings/service";
 import { PageLoader } from "@/components/ui/page-loader";
+import { buttonClass, inputClass } from "@/components/ui/styles";
+import { requireUser } from "@/lib/auth/dal";
+import { formatDate, formatDateTime } from "@/lib/format";
+import { resolveScope } from "@/lib/rbac/permissions";
+import { NOT_BOOKED_REASONS } from "@/modules/analysis/contract";
+import {
+  LIST_PAGE_SIZE,
+  leadsScopeFor,
+  listAssignableUsers,
+  listLeadsBoard,
+  listLeadsList,
+  parseLeadFilters,
+  stageLabel,
+  STAGES,
+  type LeadCard,
+  type LeadFilters,
+} from "@/modules/leads/service";
+import { getSettings } from "@/modules/settings/service";
 
 export const metadata: Metadata = { title: "Leads" };
 
-/** Leads: call analysis (key figures, calls over time, results, clinic lines, staff) and the full call list. */
+/** Call-list filters that old /leads links used (before Leads became its own module). */
+const CALL_FILTER_PARAMS = ["period", "outcome", "recording", "direction", "line", "from", "to"];
+
 export default function LeadsPage({ searchParams }: PageProps<"/leads">) {
+  return (
+    <Suspense fallback={<PageLoader />}>
+      <LeadsRouter searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+/** /leads?lead=<id> shows one lead; otherwise the board or list. */
+async function LeadsRouter({ searchParams }: { searchParams: PageProps<"/leads">["searchParams"] }) {
+  const sp = await searchParams;
+  const one = (k: string) => (Array.isArray(sp[k]) ? sp[k]![0] : (sp[k] as string | undefined));
+  const leadId = one("lead");
+  if (leadId) {
+    const user = await requireUser();
+    await io();
+    const settings = await getSettings();
+    return <LeadDetail id={leadId.slice(0, 40)} openCall={one("call")?.slice(0, 40)} user={user} tz={settings["general.timezone"]} />;
+  }
+  return <LeadsHome searchParams={searchParams} />;
+}
+
+function LeadsHome({ searchParams }: { searchParams: PageProps<"/leads">["searchParams"] }) {
   return (
     <>
       <PageHeader
         title="Leads"
-        description="Call analysis for every incoming and outgoing call from Xelion, matched with Semble bookings – followed by each call with its result, who handled it and the recording."
+        description="Every missed call becomes a lead (one per caller). Leads move on automatically when the clinic rings back, when the caller is reached, and when a booking appears in Semble – drag a card to change its stage yourself."
         icon={UserSquare2}
       />
       <Suspense fallback={<PageLoader />}>
@@ -28,41 +72,213 @@ export default function LeadsPage({ searchParams }: PageProps<"/leads">) {
   );
 }
 
+const ago = (d: Date, tz: string) => {
+  const mins = Math.round((Date.now() - new Date(d).getTime()) / 60_000);
+  if (mins < 60) return `${Math.max(1, mins)} min ago`;
+  if (mins < 24 * 60) return `${Math.round(mins / 60)} h ago`;
+  if (mins < 7 * 24 * 60) return `${Math.round(mins / 1440)} days ago`;
+  return formatDate(d, tz);
+};
+
+function toCard(l: LeadCard, tz: string): BoardCard {
+  return {
+    id: l.id,
+    title: l.name ?? l.phone,
+    phone: l.phone,
+    confirmed: l.detailsSource === "semble",
+    service: l.stage === "won" ? null : l.serviceInterest,
+    location: l.stage === "won" ? null : l.locationInterest,
+    booked: l.stage === "won" ? [l.bookedService, l.bookedLocation].filter(Boolean).join(" · ") || "Booked" : null,
+    lostReason: l.stage === "lost" ? l.lostReason : null,
+    score: l.stage === "won" || l.stage === "lost" ? null : l.opportunityScore,
+    aiSummary: l.aiSummary,
+    missedCount: l.missedCount,
+    lastCall: ago(l.lastCallAt, tz),
+    followUp: l.followUpAt ? formatDate(new Date(`${l.followUpAt}T12:00:00Z`), tz) : null,
+    owner: l.ownerName,
+  };
+}
+
 async function LeadsSection({ searchParams }: { searchParams: PageProps<"/leads">["searchParams"] }) {
   const user = await requireUser();
-  const scope = leadsScope(user);
+  // Shows "x min ago", so render per request.
+  await io();
+  const sp = await searchParams;
+  // Old links to the call list (e.g. from Settings → Xelion) go to Call Analysis.
+  if (CALL_FILTER_PARAMS.some((k) => sp[k] !== undefined)) {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(sp)) if (typeof v === "string") p.set(k, v);
+    redirect(`/calls/analysis?${p}`);
+  }
+  const scope = leadsScopeFor(user);
   if (!scope) return <AccessDenied />;
-  const [sp, settings] = await Promise.all([searchParams, getSettings()]);
-  const filters = parseCallFilters(sp);
-  const timeZone = settings["general.timezone"];
+  const [settings, owners] = await Promise.all([getSettings(), listAssignableUsers()]);
+  const tz = settings["general.timezone"];
+  const f = parseLeadFilters(sp);
+  const canEdit = resolveScope(user.permissions, "leads.update") !== null;
+
+  const href = (extra: Partial<Record<keyof LeadFilters, string | number | undefined>>) => {
+    const p = new URLSearchParams();
+    const base = { q: f.q, owner: f.owner, view: f.view === "list" ? "list" : undefined, stage: f.stage, ...extra };
+    for (const [k, v] of Object.entries(base)) if (v !== undefined && v !== "") p.set(k, String(v));
+    const s = p.toString();
+    return s ? `/leads?${s}` : "/leads";
+  };
+
   return (
-    <CallsView
-      user={user}
-      scope={scope}
-      filters={filters}
-      timeZone={timeZone}
-      basePath="/leads"
-      insights={
-        <Suspense fallback={<AnalysisSkeleton />}>
-          <CallsAnalysis user={user} scope={scope} filters={filters} timeZone={timeZone} />
-        </Suspense>
-      }
-    />
+    <div className="space-y-5">
+      <form action="/leads" className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        {f.view === "list" && <input type="hidden" name="view" value="list" />}
+        <label className="min-w-56 flex-1">
+          <span className="block text-xs font-medium text-slate-600">Search</span>
+          <span className="relative mt-1 block">
+            <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-slate-400" aria-hidden />
+            <input name="q" defaultValue={f.q} placeholder="Name, phone, email or service" className={clsx(inputClass, "pl-9")} />
+          </span>
+        </label>
+        <label>
+          <span className="block text-xs font-medium text-slate-600">Owner</span>
+          <select name="owner" defaultValue={f.owner ?? ""} className={clsx(inputClass, "mt-1 w-48")}>
+            <option value="">Everyone</option>
+            <option value="me">My leads</option>
+            <option value="unassigned">Unassigned</option>
+            {owners.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {f.view === "list" && (
+          <label>
+            <span className="block text-xs font-medium text-slate-600">Stage</span>
+            <select name="stage" defaultValue={f.stage ?? ""} className={clsx(inputClass, "mt-1 w-40")}>
+              <option value="">All stages</option>
+              {STAGES.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <button className={buttonClass("primary")}>Apply</button>
+        <div className="ml-auto inline-flex rounded-lg ring-1 ring-inset ring-slate-300" role="group" aria-label="View">
+          <Link href={href({ view: undefined, stage: undefined, page: undefined })} className={clsx("inline-flex items-center gap-1.5 rounded-l-lg px-3 py-2 text-sm font-medium", f.view === "board" ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-50")}>
+            <Columns3 className="size-4" aria-hidden /> Board
+          </Link>
+          <Link href={href({ view: "list", page: undefined })} className={clsx("inline-flex items-center gap-1.5 rounded-r-lg px-3 py-2 text-sm font-medium", f.view === "list" ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-50")}>
+            <List className="size-4" aria-hidden /> List
+          </Link>
+        </div>
+      </form>
+
+      {f.view === "board" ? <Board f={f} tz={tz} canEdit={canEdit} user={user} scope={scope} listBase={href({ view: undefined, stage: undefined })} /> : <ListView f={f} tz={tz} user={user} scope={scope} href={href} />}
+    </div>
   );
 }
 
-function AnalysisSkeleton() {
+async function Board({ f, tz, canEdit, user, scope, listBase }: { f: LeadFilters; tz: string; canEdit: boolean; user: Awaited<ReturnType<typeof requireUser>>; scope: NonNullable<ReturnType<typeof leadsScopeFor>>; listBase: string }) {
+  const columns = await listLeadsBoard(user, scope, f);
+  return <LeadBoard canEdit={canEdit} listBase={listBase} columns={columns.map((c) => ({ key: c.key, label: c.label, hint: c.hint, total: c.total, cards: c.cards.map((l) => toCard(l, tz)) }))} />;
+}
+
+const STAGE_STYLE: Record<string, string> = {
+  new: "bg-sky-50 text-sky-700 ring-sky-200",
+  attempted: "bg-amber-50 text-amber-800 ring-amber-200",
+  contacted: "bg-violet-50 text-violet-700 ring-violet-200",
+  follow_up: "bg-indigo-50 text-indigo-700 ring-indigo-200",
+  won: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+  lost: "bg-slate-50 text-slate-600 ring-slate-200",
+};
+
+async function ListView({
+  f,
+  tz,
+  user,
+  scope,
+  href,
+}: {
+  f: LeadFilters;
+  tz: string;
+  user: Awaited<ReturnType<typeof requireUser>>;
+  scope: NonNullable<ReturnType<typeof leadsScopeFor>>;
+  href: (extra: Partial<Record<keyof LeadFilters, string | number | undefined>>) => string;
+}) {
+  const { rows, total } = await listLeadsList(user, scope, f);
+  const pages = Math.max(1, Math.ceil(total / LIST_PAGE_SIZE));
   return (
-    <div className="space-y-6" aria-hidden>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        {[0, 1, 2, 3, 4].map((i) => (
-          <div key={i} className="h-28 animate-pulse rounded-2xl bg-slate-100" />
-        ))}
-      </div>
-      <div className="grid gap-6 xl:grid-cols-5">
-        <div className="h-96 animate-pulse rounded-2xl bg-slate-100 xl:col-span-3" />
-        <div className="h-96 animate-pulse rounded-2xl bg-slate-100 xl:col-span-2" />
-      </div>
-    </div>
+    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      {rows.length === 0 ? (
+        <p className="p-8 text-center text-sm text-slate-500">No leads match.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <tr>
+                <th className="px-4 py-3">Lead</th>
+                <th className="px-4 py-3">Stage</th>
+                <th className="px-4 py-3">Service / location</th>
+                <th className="px-4 py-3">Opportunity</th>
+                <th className="px-4 py-3">Missed</th>
+                <th className="px-4 py-3">Last call</th>
+                <th className="px-4 py-3">Owner</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {rows.map((l) => (
+                <tr key={l.id} className="align-top hover:bg-slate-50/60">
+                  <td className="px-4 py-3">
+                    <Link href={`/leads?lead=${l.id}`} className="font-medium text-slate-900 hover:text-brand-700 hover:underline">
+                      {l.name ?? l.phone}
+                    </Link>
+                    {l.name && <p className="text-xs tabular-nums text-slate-500">{l.phone}</p>}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3">
+                    <span className={clsx("rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset", STAGE_STYLE[l.stage])}>{stageLabel(l.stage)}</span>
+                    {l.stage === "lost" && l.lostReason && <p className="mt-1 text-xs text-slate-500">{NOT_BOOKED_REASONS[l.lostReason as keyof typeof NOT_BOOKED_REASONS] ?? l.lostReason}</p>}
+                  </td>
+                  <td className="px-4 py-3 text-slate-700">
+                    {l.stage === "won" ? [l.bookedService, l.bookedLocation].filter(Boolean).join(" · ") || "Booked" : [l.serviceInterest, l.locationInterest].filter(Boolean).join(" · ") || <span className="text-slate-400">—</span>}
+                  </td>
+                  <td className="max-w-xs px-4 py-3">
+                    {l.opportunityScore !== null && l.stage !== "won" ? (
+                      <div className="flex items-start gap-2">
+                        <ScoreBadge score={l.opportunityScore} summary={l.aiSummary} size="md" />
+                        <span className="line-clamp-2 text-xs text-slate-600">{l.aiSummary}</span>
+                      </div>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 tabular-nums text-slate-700">{l.missedCount}</td>
+                  <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-700">{formatDateTime(l.lastCallAt, tz)}</td>
+                  <td className="px-4 py-3 text-slate-700">{l.ownerName ?? <span className="text-slate-400">Unassigned</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {total > 0 && (
+        <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/60 px-4 py-3 text-sm text-slate-600">
+          <span>
+            {((f.page - 1) * LIST_PAGE_SIZE + 1).toLocaleString("en-GB")}–{Math.min(f.page * LIST_PAGE_SIZE, total).toLocaleString("en-GB")} of {total.toLocaleString("en-GB")} leads
+          </span>
+          <div className="flex gap-2">
+            {f.page > 1 && (
+              <Link href={href({ page: f.page - 1 })} className={buttonClass("secondary")}>
+                Previous
+              </Link>
+            )}
+            {f.page < pages && (
+              <Link href={href({ page: f.page + 1 })} className={buttonClass("secondary")}>
+                Next
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
   );
 }

@@ -5,6 +5,7 @@ import type { CurrentUser } from "@/lib/auth/dal";
 import type { Scope } from "@/lib/rbac/permissions";
 import { BOOKING_WINDOW_DAYS, getCallAnalysis } from "@/modules/calls/analysis";
 import { periodLabel, periodParams, periodRange, type CallFilters } from "@/modules/calls/service";
+import { CallsByDay } from "./calls-by-day";
 import { CallsOutcomeDonut, type DonutSlice } from "./calls-outcome-donut";
 import { CallsTimelineChart } from "./calls-timeline-chart";
 
@@ -68,11 +69,11 @@ export async function CallsAnalysis({ user, scope, filters, timeZone }: { user: 
   const missedHref = `/calls/missed?${periodQuery}`;
 
   const slices: DonutSlice[] = [
-    { key: "booked", label: "Booked", value: k.booked, color: "#f47230" },
-    { key: "answered", label: "Answered", value: k.answeredNotBooked, color: "#6a4ce2" },
-    { key: "missed", label: "Missed", value: k.missedNotBooked, color: "#00b894" },
-    { key: "voicemail", label: "Voicemail", value: k.voicemailNotBooked, color: "#f2a600" },
-    { key: "other", label: "Other", value: k.otherNotBooked, color: "#94a3b8" },
+    { key: "booked", label: "Booked", value: k.all.booked, color: "#f47230" },
+    { key: "answered", label: "Answered", value: k.all.answered, color: "#6a4ce2" },
+    { key: "missed", label: "Not answered", value: k.all.notAnswered, color: "#00b894" },
+    { key: "voicemail", label: "Voicemail", value: k.all.voicemail, color: "#f2a600" },
+    { key: "other", label: "No result recorded", value: k.all.noResult, color: "#94a3b8" },
   ];
 
   return (
@@ -91,10 +92,19 @@ export async function CallsAnalysis({ user, scope, filters, timeZone }: { user: 
         <Card title={`Calls per ${a.unit}`} note={`${periodLabel(filters)} · clinic time`} className="xl:col-span-3">
           <CallsTimelineChart points={a.timeline} unit={a.unit} />
         </Card>
-        <Card title="Incoming calls by result" note={`${fmt(k.incoming)} incoming`} className="xl:col-span-2">
-          <CallsOutcomeDonut slices={slices} totalLabel="incoming calls" caption="Each call counted once: calls followed by a booking show as Booked, whatever their result; the rest by result." />
+        <Card title="All calls by result" note={`${fmt(k.incoming)} in · ${fmt(k.outgoing)} out`} className="xl:col-span-2">
+          <CallsOutcomeDonut
+            slices={slices}
+            totalLabel="calls"
+            caption="Every call, incoming and outgoing, counted once. Answered: the clinic answered, or the patient picked up when the clinic called. Not answered: missed incoming calls, and outgoing calls the patient did not pick up. Calls followed by a booking show as Booked."
+          />
         </Card>
       </div>
+
+      {/* Day by day */}
+      <Card title={`Calls ${a.unit === "hour" ? "hour" : a.unit === "month" ? "month" : "day"} by ${a.unit === "hour" ? "hour" : a.unit === "month" ? "month" : "day"}`} note="Newest first · every call, incoming and outgoing · clinic time">
+        <CallsByDay points={a.timeline} unit={a.unit} />
+      </Card>
 
       {/* Tables */}
       <div className="grid gap-6 xl:grid-cols-2">

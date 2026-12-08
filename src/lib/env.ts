@@ -53,6 +53,19 @@ const envSchema = z.object({
   TRANSCRIPTION_ENABLED: flag,
   AI_ANALYSIS_ENABLED: flag,
 
+  // AssemblyAI speech-to-text (EU endpoint only). Used when TRANSCRIPTION_ENABLED
+  // is on and the "transcription:assemblyai" processor is approved.
+  ASSEMBLYAI_API_KEY: optionalSecret,
+  // How often the transcription worker looks for answered calls without a transcript.
+  TRANSCRIPTION_POLL_INTERVAL_SECONDS: z.coerce.number().int().min(60).max(3600).default(180),
+
+  // Grok (xAI) call analysis. Used when AI_ANALYSIS_ENABLED is on and the "ai:xai"
+  // processor is approved. The US endpoint keeps processing and retained data in the US
+  // (xAI has no EU endpoint); the global endpoint (https://api.x.ai/v1) may process anywhere.
+  XAI_API_KEY: optionalSecret,
+  XAI_BASE_URL: z.url().default("https://us.api.x.ai/v1"),
+  XAI_MODEL: z.string().min(1).default("grok-4.7"),
+
   // Xelion telephony (read-only). Base URL form: https://<host>/api/v1/<tenant>/
   XELION_BASE_URL: optionalText.pipe(
     z

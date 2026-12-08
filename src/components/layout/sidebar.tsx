@@ -71,11 +71,16 @@ export function Sidebar() {
       </div>
 
       <aside
+        id="crm-sidebar"
         className={clsx(
           "w-full shrink-0 flex-col border-b border-slate-200 bg-slate-100 lg:sticky lg:border-b-0 lg:border-r lg:top-0 lg:flex lg:h-screen lg:w-68",
+          // Laptop and desktop: the hamburger in the top bar slides the sidebar away and the page widens to fill the screen.
+          "lg:overflow-hidden lg:transition-[width,visibility] lg:duration-300 lg:ease-in-out motion-reduce:transition-none lg:[[data-sidebar=collapsed]_&]:invisible lg:[[data-sidebar=collapsed]_&]:w-0 lg:[[data-sidebar=collapsed]_&]:border-r-0",
           mobileOpen ? "flex" : "hidden",
         )}
       >
+        {/* Fixed width inside, so the menu does not squash while the sidebar slides. */}
+        <div className="flex min-h-0 flex-1 flex-col lg:w-68">
         <div className="hidden px-6 pb-6 pt-6 lg:block">
           <Logo />
         </div>
@@ -180,7 +185,7 @@ export function Sidebar() {
             </div>
           ))}
         </nav>
-
+        </div>
       </aside>
     </>
   );

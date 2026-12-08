@@ -12,7 +12,32 @@ const P = 1;
 const KEY_LENGTH = 64;
 const SALT_LENGTH = 16;
 
+/**
+ * Each scrypt run takes ~128 MB of memory, so at most this many run at once;
+ * the rest wait their turn. Without the cap a burst of login attempts could
+ * exhaust the server's memory (denial of service).
+ */
+const MAX_CONCURRENT_HASHES = 4;
+let running = 0;
+const waiting: (() => void)[] = [];
+
+async function withHashSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (running >= MAX_CONCURRENT_HASHES) await new Promise<void>((resolve) => waiting.push(resolve));
+  else running++;
+  try {
+    return await fn();
+  } finally {
+    const next = waiting.shift();
+    if (next) next(); // hand the slot straight to the next caller
+    else running--;
+  }
+}
+
 function scryptAsync(password: string, salt: Buffer, keylen: number, options: ScryptOptions) {
+  return withHashSlot(() => scryptRaw(password, salt, keylen, options));
+}
+
+function scryptRaw(password: string, salt: Buffer, keylen: number, options: ScryptOptions) {
   return new Promise<Buffer>((resolve, reject) => {
     scrypt(password.normalize("NFKC"), salt, keylen, options, (err, key) =>
       err ? reject(err) : resolve(key),

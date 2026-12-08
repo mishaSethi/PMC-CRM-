@@ -14,7 +14,9 @@
     "db:seed": "node --env-file-if-exists=.env --import tsx scripts/seed.ts",
     "db:studio": "drizzle-kit studio",
     "worker": "node --env-file-if-exists=.env --import tsx scripts/xelion-worker.ts",
-    "worker:semble": "node --env-file-if-exists=.env --import tsx scripts/semble-worker.ts"
+    "worker:semble": "node --env-file-if-exists=.env --import tsx scripts/semble-worker.ts",
+    "worker:transcription": "node --env-file-if-exists=.env --import tsx scripts/transcription-worker.ts",
+    "worker:crm": "node --env-file-if-exists=.env --import tsx scripts/crm-worker.ts"
   },
   "dependencies": {
     "clsx": "^2.1.1",

@@ -1,15 +1,16 @@
 "use server";
 
-import { and, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, ne, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/db/client";
-import { sessions, userAvatars, userCredentials, userPreferences, users } from "@/db/schema";
+import { auditLogs, sessions, userAvatars, userCredentials, userPreferences, users } from "@/db/schema";
 import { AVATAR_MAX_BYTES, detectImageType } from "@/lib/auth/avatar";
 import { can, getCurrentUser, type CurrentUser } from "@/lib/auth/dal";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { passwordContainsPersonalInfo, passwordSchema } from "@/lib/auth/password-rules";
 import { getRequestMeta, revokeOtherSessions } from "@/lib/auth/session";
+import { LOCKOUT_MINUTES, MAX_FAILED_LOGINS } from "@/lib/auth/tokens";
 import { fieldErrorsOf, type FormState } from "@/lib/form-state";
 import { writeAudit } from "@/modules/audit/service";
 import { notificationTypesFor, resolveNotificationPrefs } from "@/modules/preferences/notifications";
@@ -147,6 +148,22 @@ export async function changePasswordAction(_prev: FormState, formData: FormData)
 
   const db = getDb();
   const meta = await getRequestMeta();
+
+  // Someone holding a stolen session must not be able to guess the current password here.
+  const [{ failures }] = await db
+    .select({ failures: sql<number>`count(*)::int` })
+    .from(auditLogs)
+    .where(
+      and(
+        eq(auditLogs.actorUserId, user.id),
+        eq(auditLogs.action, "user.password_change_failed"),
+        gt(auditLogs.occurredAt, sql`now() - make_interval(mins => ${LOCKOUT_MINUTES})`),
+      ),
+    );
+  if (failures >= MAX_FAILED_LOGINS) {
+    return { error: `Too many wrong current passwords. Try again in ${LOCKOUT_MINUTES} minutes.` };
+  }
+
   const [cred] = await db.select({ hash: userCredentials.passwordHash }).from(userCredentials).where(eq(userCredentials.userId, user.id));
   if (!cred || !(await verifyPassword(currentPassword, cred.hash))) {
     await writeAudit(db, { actorType: "user", actorUserId: user.id, action: "user.password_change_failed", entityType: "user", entityId: user.id, ...meta });

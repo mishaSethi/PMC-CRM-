@@ -33,7 +33,7 @@ describe("Settings home groups", () => {
 
   it("keep the integrations together, at their existing addresses and permissions", () => {
     expect(slugs("Clinic-wide")).toEqual(["users", "general", "system"]);
-    expect(slugs("Integrations")).toEqual(["xelion", "semble"]);
+    expect(slugs("Integrations")).toEqual(["xelion", "semble", "assemblyai", "grok"]);
     for (const s of groupOf("Integrations")!.sections) expect(s.permission).toBe("settings.manage");
   });
 

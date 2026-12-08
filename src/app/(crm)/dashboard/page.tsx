@@ -34,8 +34,8 @@ export const metadata: Metadata = { title: "Dashboard" };
 
 type SummaryKey = "total" | "answered" | "missed" | "booked";
 const SUMMARY: { label: string; icon: LucideIcon; key?: SummaryKey; href?: string; awaiting?: string }[] = [
-  { label: "Total calls", icon: PhoneCall, key: "total", href: "/leads" },
-  { label: "Answered calls", icon: PhoneIncoming, key: "answered", href: "/leads?direction=inbound&outcome=answered" },
+  { label: "Total calls", icon: PhoneCall, key: "total", href: "/calls/analysis" },
+  { label: "Answered calls", icon: PhoneIncoming, key: "answered", href: "/calls/analysis?direction=inbound&outcome=answered" },
   { label: "Missed calls", icon: PhoneMissed, key: "missed", href: "/calls/missed" },
   { label: "Irrelevant calls", icon: PhoneOff, awaiting: "Needs AI call analysis" },
   { label: "Priority opportunities", icon: Target, awaiting: "Needs AI call analysis" },
@@ -323,7 +323,7 @@ async function LiveFigures({ searchParams }: { searchParams: PageProps<"/dashboa
             <ul className="-mx-2 max-h-72 space-y-0.5 overflow-y-auto">
               {locations.map((l) => (
                 <li key={l.name}>
-                  <Link href={`/leads?line=${encodeURIComponent(l.name)}`} className="group block rounded-lg px-2 py-1.5 transition hover:bg-slate-50">
+                  <Link href={`/calls/analysis?line=${encodeURIComponent(l.name)}`} className="group block rounded-lg px-2 py-1.5 transition hover:bg-slate-50">
                     <div className="flex items-baseline justify-between gap-3 text-xs">
                       <span className="truncate font-medium text-slate-700 group-hover:text-brand-700">{l.name}</span>
                       <span className="shrink-0 tabular-nums">

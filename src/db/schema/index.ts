@@ -8,3 +8,6 @@ export * from "./calls";
 export * from "./semble";
 export * from "./booking-matches";
 export * from "./keywords";
+export * from "./transcripts";
+export * from "./leads";
+export * from "./analysis";

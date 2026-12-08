@@ -7,7 +7,7 @@ export type Database = NodePgDatabase<typeof schema>;
 
 // Keep one pool per process. In development, Next.js hot reload re-evaluates
 // modules, so the pool is parked on globalThis to avoid leaking connections.
-const globalForDb = globalThis as unknown as { __pmcPool?: Pool; __pmcDb?: Database };
+const globalForDb = globalThis as unknown as { __pmcPool?: Pool };
 
 export function getPool(): Pool {
   if (!globalForDb.__pmcPool) {
@@ -22,13 +22,18 @@ export function getPool(): Pool {
   return globalForDb.__pmcPool;
 }
 
+// The Drizzle wrapper is kept per module, not on globalThis: it caches column
+// names from the schema, so after a schema change hot reload must build a new
+// one (a stale one fails on new columns). It is cheap; the pool is shared.
+let db: Database | undefined;
+
 export function getDb(): Database {
-  globalForDb.__pmcDb ??= drizzle(getPool(), { schema, casing: "snake_case" });
-  return globalForDb.__pmcDb;
+  db ??= drizzle(getPool(), { schema, casing: "snake_case" });
+  return db;
 }
 
 export async function closeDb(): Promise<void> {
   await globalForDb.__pmcPool?.end();
   globalForDb.__pmcPool = undefined;
-  globalForDb.__pmcDb = undefined;
+  db = undefined;
 }

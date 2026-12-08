@@ -92,6 +92,20 @@
       "when": 1796473413067,
       "tag": "0012_service_items",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796628149554,
+      "tag": "0013_call_transcripts",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796636448782,
+      "tag": "0014_leads_and_ai_analysis",
+      "breakpoints": true
     }
   ]
 }

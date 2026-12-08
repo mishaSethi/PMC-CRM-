@@ -16,9 +16,10 @@ const KILL_SWITCH: Record<string, keyof Env> = {
   anthropic: "AI_ANALYSIS_ENABLED",
 };
 
-/** Transcription vendors share one switch; their keys start with "transcription:". */
+/** Transcription vendors share one switch ("transcription:…"), AI analysis vendors another ("ai:…"). */
 function killSwitchFor(processorKey: string): keyof Env | undefined {
   if (processorKey.startsWith("transcription:")) return "TRANSCRIPTION_ENABLED";
+  if (processorKey.startsWith("ai:")) return "AI_ANALYSIS_ENABLED";
   return KILL_SWITCH[processorKey];
 }
 

@@ -13,7 +13,7 @@ type Values = {
   deadlineMinutes: number;
   attachWindowDays: number;
   createLeadOnMissed: boolean;
-  transcriptMode: "none" | "retry_only" | "temporary";
+  transcriptMode: "none" | "retry_only" | "temporary" | "keep";
   feedbackVisibility: "immediate" | "after_review";
 };
 
@@ -80,13 +80,14 @@ export function SystemPreferencesForm({ values }: { values: Values }) {
           <Row
             htmlFor="transcripts"
             label="Call transcripts"
-            hint="Full transcripts are never kept permanently. Keeping them temporarily needs an approved retention period."
+            hint="&quot;Never stored&quot; also stops automatic transcription. Keeping them for a set period needs an approved retention period."
             error={err["transcripts.storage_mode"]}
           >
             <select id="transcripts" name="transcripts.storage_mode" defaultValue={values.transcriptMode} className={inputClass}>
               <option value="none">Never stored</option>
               <option value="retry_only">Kept only until analysis succeeds</option>
               <option value="temporary">Kept for the approved retention period</option>
+              <option value="keep">Kept (until deleted by an administrator)</option>
             </select>
           </Row>
           <Row

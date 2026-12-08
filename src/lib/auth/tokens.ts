@@ -12,6 +12,9 @@ export const SESSION_TOUCH_INTERVAL_SECONDS = 5 * 60;
 
 export const MAX_FAILED_LOGINS = 5;
 export const LOCKOUT_MINUTES = 15;
+/** Failed logins from one address (any accounts, known or not) before that address must wait. */
+export const MAX_FAILED_LOGINS_PER_IP = 20;
+export const IP_THROTTLE_MINUTES = 15;
 
 export function generateSessionToken(): string {
   return randomBytes(32).toString("base64url");

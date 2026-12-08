@@ -18,12 +18,12 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-/** Applies the saved Light/Dark/System choice (see ThemeToggle) before the first paint. */
-const THEME_SCRIPT = `try{var t=localStorage.getItem("pmc-theme");var d=t==="dark"||(t==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",d);document.documentElement.style.colorScheme=d?"dark":"light"}catch(e){}`;
+/** Applies the saved Light/Dark/System choice (see ThemeToggle) and a hidden sidebar (see SidebarToggle) before the first paint. */
+const THEME_SCRIPT = `try{var t=localStorage.getItem("pmc-theme");var d=t==="dark"||(t==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",d);document.documentElement.style.colorScheme=d?"dark":"light"}catch(e){}try{if(localStorage.getItem("pmc-sidebar")==="collapsed")document.documentElement.dataset.sidebar="collapsed"}catch(e){}`;
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    // The theme script below sets the `dark` class before React hydrates, so <html> may differ from the server render.
+    // The script below sets the `dark` class and data-sidebar before React hydrates, so <html> may differ from the server render.
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />

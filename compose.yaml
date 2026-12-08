@@ -13,6 +13,8 @@
 #   app    the CRM web application (starts only after setup succeeds)
 #   worker background Xelion sync (call history import + new calls)
 #   semble-worker  background Semble sync (read-only: patients + bookings)
+#   transcription-worker  transcribes answered calls with AssemblyAI (EU); recordings are not stored
+#   crm-worker  leads from missed calls (every minute) and Grok call analysis once approved
 #
 # Production differences live in compose.prod.yaml.
 
@@ -92,7 +94,11 @@ services:
       SEMBLE_API_URL: ${SEMBLE_API_URL:-https://open.semble.io/graphql}
       SEMBLE_API_TOKEN: ${SEMBLE_API_TOKEN:-}
       TRANSCRIPTION_ENABLED: ${TRANSCRIPTION_ENABLED:-false}
+      ASSEMBLYAI_API_KEY: ${ASSEMBLYAI_API_KEY:-}
       AI_ANALYSIS_ENABLED: ${AI_ANALYSIS_ENABLED:-false}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      XAI_BASE_URL: ${XAI_BASE_URL:-https://us.api.x.ai/v1}
+      XAI_MODEL: ${XAI_MODEL:-grok-4.7}
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:
@@ -133,6 +139,50 @@ services:
       DATABASE_URL: *container-db-url
       DATABASE_POOL_MAX: 3
       <<: *semble-env
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  transcription-worker:
+    # Transcribes answered calls (recording read from Xelion into memory, sent to AssemblyAI EU,
+    # transcript saved, audio discarded). Idle until switched on and approved in Settings → AssemblyAI.
+    container_name: pmc-crm-transcription-worker
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: tools
+    command: ["npm", "run", "worker:transcription"]
+    restart: unless-stopped
+    init: true
+    environment:
+      DATABASE_URL: *container-db-url
+      DATABASE_POOL_MAX: 3
+      <<: *xelion-env
+      TRANSCRIPTION_ENABLED: ${TRANSCRIPTION_ENABLED:-false}
+      ASSEMBLYAI_API_KEY: ${ASSEMBLYAI_API_KEY:-}
+      TRANSCRIPTION_POLL_INTERVAL_SECONDS: ${TRANSCRIPTION_POLL_INTERVAL_SECONDS:-180}
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  crm-worker:
+    # Leads from missed calls (local tables only) and, once approved in Settings → Grok,
+    # AI analysis of call transcripts with Grok (payment details blanked out first).
+    container_name: pmc-crm-crm-worker
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: tools
+    command: ["npm", "run", "worker:crm"]
+    restart: unless-stopped
+    init: true
+    environment:
+      DATABASE_URL: *container-db-url
+      DATABASE_POOL_MAX: 3
+      AI_ANALYSIS_ENABLED: ${AI_ANALYSIS_ENABLED:-false}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      XAI_BASE_URL: ${XAI_BASE_URL:-https://us.api.x.ai/v1}
+      XAI_MODEL: ${XAI_MODEL:-grok-4.7}
     depends_on:
       setup:
         condition: service_completed_successfully
