@@ -12,6 +12,8 @@
  *      to Grok for a summary and opportunity analysis. Does nothing until
  *      Grok is switched on (AI_ANALYSIS_ENABLED), has a key, and is approved
  *      in Settings → Grok, or while it is paused there.
+ *   3. Competitors: asks Grok which other clinics were named on each new
+ *      transcribed call (Keywords → Competitors). Same switch and approval.
  * Only one CRM worker runs at a time (PostgreSQL advisory lock).
  */
 import { closeDb, getPool } from "@/db/client";
@@ -27,6 +29,7 @@ import {
   updateAnalysisState,
   writeAnalysisLog,
 } from "@/modules/analysis/analyse";
+import { callsNeedingCompetitorScan, competitorScanBacklog, scanCallForCompetitors } from "@/modules/competitors/detect";
 import { syncLeads } from "@/modules/leads/sync";
 
 const INTERVAL_MS = 60_000;
@@ -146,6 +149,50 @@ async function aiStep(): Promise<boolean> {
   return ids.length === BATCH;
 }
 
+/** Other clinics named on calls. Returns true when a full batch was checked (more may be waiting). */
+async function competitorStep(): Promise<boolean> {
+  if (await aiBlocked()) return false;
+  const startedAt = new Date();
+  const ids = await callsNeedingCompetitorScan(BATCH);
+  if (!ids.length) return false;
+  let checked = 0;
+  let found = 0;
+  let failed = 0;
+  let cost = 0;
+  const queue = [...ids];
+  let fatal: unknown = null;
+  await Promise.all(
+    Array.from({ length: CONCURRENCY }, async () => {
+      while (queue.length && !fatal && !stopping) {
+        const id = queue.shift()!;
+        try {
+          const r = await scanCallForCompetitors(id, { source: "worker" });
+          cost += r.costUsd;
+          if (r.status === "completed") {
+            checked++;
+            found += r.mentions;
+          } else failed++;
+        } catch (err) {
+          fatal ??= err;
+        }
+      }
+    }),
+  );
+  const backlog = await competitorScanBacklog();
+  await writeAnalysisLog({
+    kind: "competitors",
+    ok: !fatal && failed === 0,
+    startedAt,
+    analysed: checked,
+    failed,
+    costUsd: cost,
+    detail: `Competitors: checked ${checked} of ${ids.length} calls, ${found} other clinic${found === 1 ? "" : "s"} named ($${cost.toFixed(3)}). ${backlog.toLocaleString("en-GB")} still waiting.`,
+  });
+  log(`competitors: ${checked} checked, ${found} found, ${failed} failed, ${backlog} waiting`);
+  if (fatal) throw fatal;
+  return ids.length === BATCH;
+}
+
 async function main() {
   const lockClient = await getPool().connect();
   const { rows } = await lockClient.query<{ ok: boolean }>("select pg_try_advisory_lock($1) as ok", [LOCK_KEY]);
@@ -165,9 +212,10 @@ async function main() {
       await heartbeat("Updating leads");
       await leadsStep();
       const more = await aiStep();
+      const moreCompetitors = await competitorStep();
       await pruneAnalysisLog();
       backoff = 0;
-      if (more) continue;
+      if (more || moreCompetitors) continue;
       await sleep(INTERVAL_MS);
     } catch (err) {
       backoff = Math.min(backoff ? backoff * 2 : 60_000, MAX_BACKOFF_MS);

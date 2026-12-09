@@ -114,7 +114,7 @@ export async function OpportunitiesView({ user, basePath, min, max, sp, timeZone
                   </div>
                   <div className="min-w-0 text-sm">
                     <div className="flex items-start gap-2">
-                      <ScoreBadge score={o.opportunity_score} summary={o.opportunity_summary} size="md" />
+                      <ScoreBadge score={o.opportunity_score} summary={o.opportunity_summary} size="md" withLevel />
                       <p className="text-slate-900">{o.opportunity_summary ?? o.summary}</p>
                     </div>
                     <div className="mt-1.5 flex flex-wrap gap-1.5 text-xs">

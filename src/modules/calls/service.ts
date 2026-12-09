@@ -37,10 +37,44 @@ export type CallFilters = {
   q?: string;
   /** Missed calls only: what happened after the miss (see modules/calls/callbacks). */
   callback?: CallbackStatus;
+  /** The summary tile pressed above the list (?show=): narrows the list only, never the tiles. */
+  tile?: Tile;
   page: number;
+  /** Calls per page (one of PAGE_SIZES; PAGE_SIZE when left out). */
+  size?: number;
 };
 
+/** Summary tiles that filter the call list. Each matches exactly what its tile counts (see callStats). */
+export const TILES = {
+  incoming: "Incoming calls",
+  outgoing: "Outgoing calls",
+  answered: "Answered calls",
+  missed: "Missed calls",
+  recording: "Calls with a recording",
+  booked: "Calls followed by a confirmed booking",
+} as const;
+export type Tile = keyof typeof TILES;
+
+function tileWhere(tile: Tile): SQL {
+  switch (tile) {
+    case "incoming":
+      return sql`${calls.direction} = 'inbound'`;
+    case "outgoing":
+      return sql`${calls.direction} = 'outbound'`;
+    case "answered":
+      return sql`${calls.direction} = 'inbound' and ${calls.outcome} = 'answered'`;
+    case "missed":
+      return sql`${calls.direction} = 'inbound' and ${calls.outcome} = 'missed'`;
+    case "recording":
+      return sql`${calls.recordingAvailable}`;
+    case "booked":
+      return sql`exists (select 1 from ${callBookingMatches} m where m.call_id = ${calls.id})`;
+  }
+}
+
 export const PAGE_SIZE = 50;
+/** Page sizes offered under the call list (?size=). */
+export const PAGE_SIZES = [50, 100, 250, 500, 1000] as const;
 
 export function callsScope(user: CurrentUser): Scope | null {
   return resolveScope(user.permissions, "calls.read");
@@ -122,8 +156,10 @@ export function filterWhereFrom(
   if (f.direction) conditions.push(eq(calls.direction, f.direction));
   if (withOutcome && f.outcome) conditions.push(eq(calls.outcome, f.outcome));
   // Like the outcome, left out of the summary figures so every tile stays meaningful.
-  if (withOutcome && f.outcome === "missed" && f.callback) conditions.push(callbackWhere(f.callback, start));
+  if (withOutcome && f.outcome === "missed" && f.callback) conditions.push(callbackWhere(f.callback));
   if (f.recording !== undefined) conditions.push(eq(calls.recordingAvailable, f.recording));
+  // A pressed summary tile narrows the list only, so the tiles keep showing every figure.
+  if (withOutcome && f.tile) conditions.push(tileWhere(f.tile));
   if (f.line) conditions.push(eq(calls.phoneLineName, f.line));
   const q = f.q?.trim();
   if (q) {
@@ -179,6 +215,15 @@ export async function listCalls(user: CurrentUser, scope: Scope, f: CallFilters,
           summary: callAnalyses.summary,
           opportunity: sql<string | null>`${callAnalyses.result}->'opportunity'->>'summary'`,
           nextAction: sql<string | null>`${callAnalyses.result}->'opportunity'->>'recommendedAction'`,
+          intent: sql<string | null>`${callAnalyses.result}->>'intent'`,
+          bookingOutcome: callAnalyses.bookingOutcome,
+          bookingStatus: sql<string | null>`${callAnalyses.result}->>'bookingStatus'`,
+          // Patient details as said on the call (null when not said).
+          patientName: sql<string | null>`${callAnalyses.result}->'patient'->>'name'`,
+          patientDob: sql<string | null>`${callAnalyses.result}->'patient'->>'dateOfBirth'`,
+          patientPhone: sql<string | null>`${callAnalyses.result}->'patient'->>'phoneNumber'`,
+          patientEmail: sql<string | null>`${callAnalyses.result}->'patient'->>'email'`,
+          callerRelation: sql<string | null>`${callAnalyses.result}->'patient'->>'callerRelation'`,
         },
       })
       .from(calls)
@@ -187,8 +232,8 @@ export async function listCalls(user: CurrentUser, scope: Scope, f: CallFilters,
       .leftJoin(sembleBookings, eq(sembleBookings.sembleId, callBookingMatches.bookingSembleId))
       .where(where)
       .orderBy(desc(calls.startedAt), desc(calls.id))
-      .limit(PAGE_SIZE)
-      .offset((f.page - 1) * PAGE_SIZE),
+      .limit(f.size ?? PAGE_SIZE)
+      .offset((f.page - 1) * (f.size ?? PAGE_SIZE)),
     db.select({ total: count() }).from(calls).where(where),
   ]);
   return { rows, total };
@@ -210,9 +255,11 @@ export async function callStats(user: CurrentUser, scope: Scope, f: Omit<CallFil
       voicemail: n(sql`${calls.direction} = 'inbound' and ${calls.outcome} = 'voicemail'`),
       withRecording: n(sql`${calls.recordingAvailable}`),
       // Calls marked "Confirmed Booking" by the booking check (a confirmed Semble booking followed the call).
-      booked: n(sql`exists (select 1 from ${callBookingMatches} m where m.call_id = ${calls.id})`),
+      // A join, not a lookup per call: at most one match per call (call_id is its key), so the counts are unchanged.
+      booked: sql<number>`count(${callBookingMatches.callId})`.mapWith(Number),
     })
     .from(calls)
+    .leftJoin(callBookingMatches, eq(callBookingMatches.callId, calls.id))
     .where(where);
   return row!;
 }
@@ -281,7 +328,7 @@ export async function markRecordingMissing(id: string) {
     .where(eq(calls.id, id));
 }
 
-/** Parses ?period=&from=&to=&direction=&outcome=&recording=&q=&page= into filters (unknown values are ignored). A from/to day means a custom range. */
+/** Parses ?period=&from=&to=&direction=&outcome=&recording=&q=&page=&size= into filters (unknown values are ignored). A from/to day means a custom range. */
 export function parseCallFilters(sp: Record<string, string | string[] | undefined>, defaults: Partial<CallFilters> = {}): CallFilters {
   const one = (k: string) => (Array.isArray(sp[k]) ? sp[k][0] : sp[k]);
   const period = one("period");
@@ -289,7 +336,9 @@ export function parseCallFilters(sp: Record<string, string | string[] | undefine
   const outcome = one("outcome");
   const recording = one("recording");
   const callback = one("callback");
+  const show = one("show");
   const page = Number(one("page"));
+  const size = Number(one("size"));
   let from = parseDay(one("from"));
   let to = parseDay(one("to"));
   if (from && to && from > to) [from, to] = [to, from];
@@ -304,7 +353,9 @@ export function parseCallFilters(sp: Record<string, string | string[] | undefine
     line: one("line")?.slice(0, 100) || undefined,
     q: one("q")?.slice(0, 100) || undefined,
     callback: callback && callback in CALLBACK_STATUSES ? (callback as CallbackStatus) : undefined,
+    tile: show && show in TILES ? (show as Tile) : undefined,
     page: Number.isInteger(page) && page > 0 && page < 100_000 ? page : 1,
+    size: (PAGE_SIZES as readonly number[]).includes(size) ? size : PAGE_SIZE,
   };
 }
 
@@ -332,35 +383,63 @@ async function clinicNumberKeys(): Promise<string[]> {
 export type CallPatient = { id: string; name: string };
 
 /**
- * The Semble patients each call's customer number belongs to (incoming: the
- * caller; outgoing: the number dialled), whether or not they booked. Same
- * rules as the booking check: exact number, not a clinic number, and on at most
- * MAX_PATIENTS_PER_NUMBER patients. Reads the CRM's copy of Semble only.
+ * How each call's customer number (incoming: the caller; outgoing: the number
+ * dialled) matches Semble patients, by exact phone number in the CRM's copy of
+ * Semble:
+ *   found     – 1 to MAX_PATIENTS_PER_NUMBER patients have this number (a family can share one)
+ *   several   – more patients than that share it, too many to tell who called
+ *   not_found – no Semble patient has this number
+ *   no_number – no usable number (withheld, too short) or one of the clinic's own numbers
  */
-export async function semblePatientsForCalls(rows: Pick<CallRow, "id" | "direction" | "fromNumber" | "toNumber">[]): Promise<Map<string, CallPatient[]>> {
+export type PatientMatch =
+  | { status: "found"; patients: CallPatient[] }
+  | { status: "several"; count: number; number: string }
+  | { status: "not_found" }
+  | { status: "no_number" };
+
+export async function semblePatientMatches(rows: Pick<CallRow, "id" | "direction" | "fromNumber" | "toNumber">[]): Promise<Map<string, PatientMatch>> {
   const keyOf = new Map(rows.map((r) => [r.id, customerPhoneKey(r.direction === "inbound" ? r.fromNumber : r.toNumber)]));
   const clinic = new Set(await clinicNumberKeys());
   const phones = [...new Set([...keyOf.values()].filter((p): p is string => p !== null && !clinic.has(p)))];
-  const out = new Map<string, CallPatient[]>();
-  if (phones.length === 0) return out;
-
-  const { rows: found } = await getDb().execute(sql`
-    select ph as phone, p.semble_id as id, coalesce(nullif(p.full_name, ''), trim(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, '')), 'Unnamed patient') as name
-    from semble_patients p, unnest(string_to_array(p.phone_search, ' ')) as ph
-    -- && uses the semble_patients_phones_idx index; = any keeps only the matching number
-    where string_to_array(p.phone_search, ' ') && string_to_array(${phones.join(",")}, ',')
-      and ph = any(string_to_array(${phones.join(",")}, ','))
-    order by p.last_name, p.first_name
-  `);
   const byPhone = new Map<string, CallPatient[]>();
-  for (const f of found) {
-    const list = byPhone.get(String(f.phone)) ?? [];
-    list.push({ id: String(f.id), name: String(f.name) });
-    byPhone.set(String(f.phone), list);
+  if (phones.length > 0) {
+    const { rows: found } = await getDb().execute(sql`
+      select ph as phone, p.semble_id as id, coalesce(nullif(p.full_name, ''), trim(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, '')), 'Unnamed patient') as name
+      from semble_patients p, unnest(string_to_array(p.phone_search, ' ')) as ph
+      -- && uses the semble_patients_phones_idx index; = any keeps only the matching number
+      where string_to_array(p.phone_search, ' ') && string_to_array(${phones.join(",")}, ',')
+        and ph = any(string_to_array(${phones.join(",")}, ','))
+      order by p.last_name, p.first_name
+    `);
+    for (const f of found) {
+      const list = byPhone.get(String(f.phone)) ?? [];
+      // One entry per patient, even if the number is on their record twice.
+      if (!list.some((p) => p.id === String(f.id))) list.push({ id: String(f.id), name: String(f.name) });
+      byPhone.set(String(f.phone), list);
+    }
   }
-  for (const [callId, phone] of keyOf) {
-    const list = phone ? byPhone.get(phone) : undefined;
-    if (list && list.length <= MAX_PATIENTS_PER_NUMBER) out.set(callId, list);
+  const out = new Map<string, PatientMatch>();
+  for (const r of rows) {
+    const phone = keyOf.get(r.id) ?? null;
+    if (!phone || clinic.has(phone)) {
+      out.set(r.id, { status: "no_number" });
+      continue;
+    }
+    const list = byPhone.get(phone) ?? [];
+    if (list.length === 0) out.set(r.id, { status: "not_found" });
+    else if (list.length <= MAX_PATIENTS_PER_NUMBER) out.set(r.id, { status: "found", patients: list });
+    else out.set(r.id, { status: "several", count: list.length, number: (r.direction === "inbound" ? r.fromNumber : r.toNumber) ?? phone });
   }
+  return out;
+}
+
+/**
+ * The Semble patients each call's customer number belongs to, whether or not
+ * they booked. Same rules as the booking check: exact number, not a clinic
+ * number, and on at most MAX_PATIENTS_PER_NUMBER patients.
+ */
+export async function semblePatientsForCalls(rows: Pick<CallRow, "id" | "direction" | "fromNumber" | "toNumber">[]): Promise<Map<string, CallPatient[]>> {
+  const out = new Map<string, CallPatient[]>();
+  for (const [callId, m] of await semblePatientMatches(rows)) if (m.status === "found") out.set(callId, m.patients);
   return out;
 }

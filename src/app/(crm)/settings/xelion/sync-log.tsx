@@ -31,7 +31,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 
 export async function XelionSyncLog({ dashboard, kind, page, timeZone: tz }: { dashboard: XelionDashboard; kind: LogKindFilter; page: number; timeZone: string }) {
   const { state, config, workerAlive } = dashboard;
-  const { rows, total, last24h, lastPoll } = await listSyncLog({ kind, page });
+  const { rows, total, last24h, lastPoll } = await listSyncLog({ kind, page, todayIn: tz });
   const pages = Math.max(1, Math.ceil(total / LOG_PAGE_SIZE));
   const href = (k: LogKindFilter, p = 1) => `/settings/xelion?${new URLSearchParams({ ...(k !== "all" ? { log: k } : {}), ...(p > 1 ? { logPage: String(p) } : {}) })}#sync-log`;
   const every = config.pollSeconds % 60 === 0 ? (config.pollSeconds === 60 ? "minute" : `${config.pollSeconds / 60} minutes`) : `${config.pollSeconds} seconds`;
@@ -54,7 +54,7 @@ export async function XelionSyncLog({ dashboard, kind, page, timeZone: tz }: { d
   }
 
   return (
-    <SettingsPanel title="Sync log" description={`What the Xelion sync has been doing, newest first. Times are UK clinic time (${tz}). The page updates itself every 15 seconds.`}>
+    <SettingsPanel title="Sync log" description={`What the Xelion sync has been doing today, newest first. It starts fresh every day at midnight. Times are UK clinic time (${tz}). The page updates itself every 15 seconds.`}>
       <div id="sync-log" className="scroll-mt-6 space-y-6">
         <p
           className={clsx(
@@ -123,7 +123,7 @@ export async function XelionSyncLog({ dashboard, kind, page, timeZone: tz }: { d
 
         {days.length === 0 ? (
           <p className="py-8 text-center text-sm text-slate-500">
-            {kind === "problems" ? "No problems recorded." : "Nothing recorded yet. Entries appear as soon as the sync service runs."}
+            {kind === "problems" ? "No problems recorded today." : "Nothing recorded yet today. Entries appear as soon as the sync service runs."}
           </p>
         ) : (
           days.map((day) => (

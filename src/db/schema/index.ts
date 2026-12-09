@@ -11,3 +11,4 @@ export * from "./keywords";
 export * from "./transcripts";
 export * from "./leads";
 export * from "./analysis";
+export * from "./competitors";

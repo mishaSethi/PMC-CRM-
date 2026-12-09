@@ -3,6 +3,7 @@ import { ArrowDownLeft, ArrowUpRight, CalendarCheck, FileText, MapPin, PhoneCall
 import Link from "next/link";
 import { Suspense } from "react";
 import { DialogLoading, PatientDialog } from "@/components/semble/patient-dialog";
+import { PatientId } from "@/components/semble/patient-id";
 import { AutoRefresh } from "@/components/ui/auto-refresh";
 import { inputClass, buttonClass } from "@/components/ui/styles";
 import { can, type CurrentUser } from "@/lib/auth/dal";
@@ -15,18 +16,24 @@ import {
   missedStats,
   OUTCOMES,
   PAGE_SIZE,
+  PAGE_SIZES,
   periodLabel,
   periodParams,
+  semblePatientMatches,
   semblePatientsForCalls,
+  TILES,
   type CallFilters,
   type CallPatient,
+  type PatientMatch,
+  type Tile,
 } from "@/modules/calls/service";
 import { CALLBACK_STATUSES, callbackThreads, type CallbackStatus, type CallbackThread } from "@/modules/calls/callbacks";
 import type { Scope } from "@/lib/rbac/permissions";
 import { HoverCard } from "@/components/ui/hover-card";
 import { ScoreBadge } from "@/components/leads/score-badge";
-import { NOT_BOOKED_REASONS } from "@/modules/analysis/contract";
+import { BOOKING_STATUS, callBookingStatus, NOT_BOOKED_REASONS } from "@/modules/analysis/contract";
 import { CallDialog } from "./call-dialog";
+import { CallsPager } from "./calls-pager";
 import { CallbackBadge, CallbackDetails } from "./callback-log";
 import { DateRangePicker } from "./date-range-picker";
 import { RecordingPlayer } from "./recording-player";
@@ -44,6 +51,18 @@ function duration(sec: number | null): string {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
   return m > 0 ? `${m}m ${String(s).padStart(2, "0")}s` : `${s}s`;
+}
+
+const BOOKING_STATUS_STYLE: Record<string, string> = {
+  booked: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+  pending: "bg-amber-50 text-amber-800 ring-amber-200",
+  not_booked: "bg-slate-50 text-slate-600 ring-slate-200",
+};
+
+/** 1980-04-12 → 12/04/1980 */
+function dob(d: string | null | undefined): string | null {
+  const m = d?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : null;
 }
 
 /** Shows a UK number in the familiar national form, keeping the original in the tooltip. */
@@ -118,22 +137,27 @@ type Props = {
   openPatient?: string;
   /** Call whose details (recording, transcript) are open in the popup (?call=). */
   openCall?: string;
+  /** Call Analysis page: show the filters and analysis only, without the call list below. */
+  hideList?: boolean;
 };
 
-export async function CallsView({ user, scope, filters, timeZone, basePath, fixedOutcome, insights, showBooking, openPatient, openCall }: Props) {
+export async function CallsView({ user, scope, filters, timeZone, basePath, fixedOutcome, insights, showBooking, openPatient, openCall, hideList }: Props) {
   const missedPage = fixedOutcome === "missed";
   const [stats, missed, { rows, total }, lines] = await Promise.all([
     insights || missedPage ? null : callStats(user, scope, filters, timeZone),
     missedPage ? missedStats(user, scope, filters, timeZone) : null,
-    listCalls(user, scope, filters, timeZone),
+    hideList ? { rows: [], total: 0 } : listCalls(user, scope, filters, timeZone),
     listPhoneLineNames(),
   ]);
   // Missed Calls: what happened after each miss (callbacks, the caller ringing again).
   const threads = missedPage ? await callbackThreads(rows.map((r) => r.id)) : new Map<string, CallbackThread>();
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const size = filters.size ?? PAGE_SIZE;
+  const pages = Math.max(1, Math.ceil(total / size));
   // Semble patient details are shown only to users allowed to see Semble data.
   const showPatients = Boolean(showBooking && can(user, "semble.read"));
   const patients = showPatients ? await semblePatientsForCalls(rows) : new Map<string, CallPatient[]>();
+  // Missed Calls: the Semble patient(s) with the caller's number, or "Patient Not Found".
+  const missedPatients = missedPage && can(user, "semble.read") ? await semblePatientMatches(rows) : null;
 
   const query = (extra: Partial<Record<string, string | number | undefined>>) => {
     const p = new URLSearchParams();
@@ -145,11 +169,15 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
       line: filters.line,
       q: filters.q,
       callback: missedPage ? filters.callback : undefined,
+      show: missedPage ? undefined : filters.tile,
+      size: size === PAGE_SIZE ? undefined : size,
       ...extra,
     };
     for (const [k, v] of Object.entries(base)) if (v !== undefined && v !== "") p.set(k, String(v));
     return `${basePath}?${p}`;
   };
+  // Summary tiles filter the list below; pressing the highlighted tile again shows every call.
+  const tileHref = (tile: Tile | undefined) => query({ show: tile === filters.tile ? undefined : tile }) + "#calls";
   // Quick period buttons above the figures: Today / This week / This month / Last 30 days.
   const today = todayIn(timeZone);
   const isRange = (from: string) => filters.period === "custom" && filters.from === from && filters.to === today;
@@ -213,13 +241,15 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
         </div>
       ) : stats ? (
         <div className={clsx("grid gap-4 sm:grid-cols-3", showBooking ? "lg:grid-cols-7" : "lg:grid-cols-6")}>
-          <Stat label="Total calls" value={stats.total} />
-          <Stat label="Incoming" value={stats.inbound} />
-          <Stat label="Outgoing" value={stats.outbound} />
-          <Stat label="Answered" value={stats.answered} tone="emerald" />
-          <Stat label="Missed" value={stats.missed} tone="rose" />
-          <Stat label="With recording" value={stats.withRecording} />
-          {showBooking && <Stat label="Bookings" value={stats.booked} tone="brand" note="Calls followed by a confirmed Semble booking" />}
+          <Stat label="Total calls" value={stats.total} href={tileHref(undefined)} active={!filters.tile} note="Show all calls" />
+          <Stat label="Incoming" value={stats.inbound} href={tileHref("incoming")} active={filters.tile === "incoming"} note="Show incoming calls" />
+          <Stat label="Outgoing" value={stats.outbound} href={tileHref("outgoing")} active={filters.tile === "outgoing"} note="Show outgoing calls" />
+          <Stat label="Answered" value={stats.answered} tone="emerald" href={tileHref("answered")} active={filters.tile === "answered"} note="Show incoming calls that were answered" />
+          <Stat label="Missed" value={stats.missed} tone="rose" href={tileHref("missed")} active={filters.tile === "missed"} note="Show incoming calls nobody answered" />
+          <Stat label="With recording" value={stats.withRecording} href={tileHref("recording")} active={filters.tile === "recording"} note="Show calls with a recording" />
+          {showBooking && (
+            <Stat label="Bookings" value={stats.booked} tone="brand" href={tileHref("booked")} active={filters.tile === "booked"} note="Show calls followed by a confirmed Semble booking" />
+          )}
         </div>
       ) : null}
       </div>
@@ -230,6 +260,9 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
           <span className="block text-xs font-medium text-slate-600">Search number or name</span>
           <input name="q" defaultValue={filters.q} placeholder="e.g. 07700 900123" className={clsx(inputClass, "mt-1")} />
         </label>
+        {/* Keep the chosen page size when the filters change. */}
+        {size !== PAGE_SIZE && <input type="hidden" name="size" value={size} />}
+        {filters.tile && !missedPage && <input type="hidden" name="show" value={filters.tile} />}
         <DateRangePicker value={periodParams(filters)} label={periodLabel(filters)} today={todayIn(timeZone)} />
         <label>
           <span className="block text-xs font-medium text-slate-600">Direction</span>
@@ -294,7 +327,18 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
 
       {insights}
 
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      {!hideList && (
+      <section id="calls" className="scroll-mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        {filters.tile && !missedPage && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-brand-50/60 px-4 py-2.5 text-sm">
+            <span className="text-slate-700">
+              Showing: <strong className="font-semibold text-slate-900">{TILES[filters.tile]}</strong> ({total.toLocaleString("en-GB")})
+            </span>
+            <Link href={query({ show: undefined }) + "#calls"} className="font-medium text-brand-700 hover:underline">
+              Show all calls
+            </Link>
+          </div>
+        )}
         {rows.length === 0 ? (
           <div className="flex flex-col items-center px-6 py-14 text-center">
             <span className="flex size-12 items-center justify-center rounded-full bg-slate-100">
@@ -314,13 +358,20 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                 <tr>
                   <th className="px-4 py-3">Date &amp; time</th>
                   <th className="px-4 py-3">From</th>
+                  {missedPatients && (
+                    <th className="px-4 py-3" title="Matched on the caller's phone number in Semble">
+                      Semble patient
+                    </th>
+                  )}
                   <th className="px-4 py-3">To</th>
+                  {showBooking && <th className="px-4 py-3" title="As said on the call (from the AI analysis of the transcript)">Patient name</th>}
+                  {showBooking && <th className="px-4 py-3" title="As said on the call (from the AI analysis of the transcript)">Date of birth</th>}
                   <th className="px-4 py-3">Result</th>
                   {missedPage && <th className="px-4 py-3">Callback</th>}
                   <th className="px-4 py-3">Duration</th>
                   <th className="px-4 py-3">Handled by</th>
                   <th className="px-4 py-3">Location</th>
-                  {showBooking && <th className="px-4 py-3">Booking</th>}
+                  {showBooking && <th className="px-4 py-3">Booking status</th>}
                   {showPatients && <th className="px-4 py-3">Semble patient</th>}
                   {!fixedOutcome && <th className="px-4 py-3">AI opportunity</th>}
                   <th className="px-4 py-3">Recording</th>
@@ -343,9 +394,37 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                     <td className="px-4 py-3">
                       <Party number={c.fromNumber} name={c.direction === "outbound" ? null : c.fromName} />
                     </td>
+                    {missedPatients && (
+                      <td className="px-4 py-3">
+                        <MissedPatient match={missedPatients.get(c.id)} href={patientHref} />
+                      </td>
+                    )}
                     <td className="px-4 py-3">
                       <Party number={c.toNumber} name={c.direction === "inbound" ? null : c.toName} />
                     </td>
+                    {showBooking &&
+                      (() => {
+                        // Analysed = there is a completed AI analysis; then an empty field means "not said on the call".
+                        const analysed = c.ai?.summary != null;
+                        const notSaid = <span className="text-xs text-slate-400">{analysed ? "Not mentioned" : "—"}</span>;
+                        return (
+                          <>
+                            <td className="px-4 py-3">
+                              {c.ai?.patientName ? (
+                                <Link href={callHref(c.id)} scroll={false} title="As said on the call – open the call to check" className="font-medium text-slate-900 hover:text-brand-700 hover:underline">
+                                  {c.ai.patientName}
+                                </Link>
+                              ) : (
+                                notSaid
+                              )}
+                              {c.ai?.callerRelation && <p className="text-xs text-slate-500">Caller: {c.ai.callerRelation}</p>}
+                              {c.ai?.patientPhone && <p className="whitespace-nowrap text-xs tabular-nums text-slate-500">Gave {phone(c.ai.patientPhone.startsWith("0") ? `+44${c.ai.patientPhone.slice(1)}` : c.ai.patientPhone)}</p>}
+                              {c.ai?.patientEmail && <p className="max-w-48 truncate text-xs text-slate-500" title={c.ai.patientEmail}>{c.ai.patientEmail}</p>}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-700">{dob(c.ai?.patientDob) ?? notSaid}</td>
+                          </>
+                        );
+                      })()}
                     <td className="px-4 py-3">
                       <span className={clsx("rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset", OUTCOME_STYLE[c.outcome])}>{OUTCOMES[c.outcome]}</span>
                     </td>
@@ -377,6 +456,27 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                     </td>
                     {showBooking && (
                       <td className="whitespace-nowrap px-4 py-3">
+                        {!c.bookingConfirmed &&
+                          (() => {
+                            const status = c.ai?.summary != null ? callBookingStatus(c.ai, false) : null;
+                            if (!status) return <span className="text-xs text-slate-400">{c.outcome === "answered" && c.transcriptStatus === "completed" ? "Not analysed" : "—"}</span>;
+                            const tip =
+                              status === "booked"
+                                ? "Booked on the call (AI analysis). Not yet found in Semble."
+                                : status === "pending"
+                                  ? "An appointment was discussed but not confirmed on the call."
+                                  : "No appointment was made on this call.";
+                            return (
+                              <Link
+                                href={callHref(c.id)}
+                                scroll={false}
+                                title={`${tip}\nClick to open the call.`}
+                                className={clsx("inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset hover:opacity-80", BOOKING_STATUS_STYLE[status])}
+                              >
+                                {BOOKING_STATUS[status]}
+                              </Link>
+                            );
+                          })()}
                         {c.bookingConfirmed &&
                           (() => {
                             const tip = [
@@ -393,12 +493,12 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                             return showPatients && c.booking.patientId ? (
                               <Link href={patientHref(c.booking.patientId)} scroll={false} title={tip} className={clsx(badge, "hover:bg-emerald-100")}>
                                 <CalendarCheck className="size-3" aria-hidden />
-                                Confirmed Booking
+                                Booked
                               </Link>
                             ) : (
                               <span title={tip} className={badge}>
                                 <CalendarCheck className="size-3" aria-hidden />
-                                Confirmed Booking
+                                Booked
                               </span>
                             );
                           })()}
@@ -419,6 +519,7 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                                   <UserRound className="size-3.5 text-slate-400" aria-hidden />
                                   {p.name}
                                 </Link>
+                                <PatientId id={p.id} className="flex max-w-56 pl-5" label={false} />
                               </li>
                             ))}
                           </ul>
@@ -428,23 +529,28 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                       </td>
                     )}
                     {!fixedOutcome && (
-                      <td className="max-w-56 px-4 py-3">
+                      <td className="min-w-64 max-w-80 px-4 py-3">
                         {c.outcome === "answered" && !c.bookingConfirmed && c.ai?.score != null ? (
-                          <Link
-                            href={callHref(c.id)}
-                            scroll={false}
-                            title={[c.ai?.opportunity ?? c.ai?.summary, c.ai?.nextAction ? `Next step: ${c.ai?.nextAction}` : null].filter(Boolean).join("\n")}
-                            className="flex items-start gap-1.5 hover:opacity-80"
-                          >
-                            <ScoreBadge score={c.ai?.score ?? null} />
-                            <span className="line-clamp-2 text-xs text-slate-600">
-                              {c.ai?.reason ? (NOT_BOOKED_REASONS[c.ai?.reason as keyof typeof NOT_BOOKED_REASONS] ?? c.ai?.reason) : (c.ai?.opportunity ?? "")}
+                          // Everything is shown in the cell (no hover needed); a click opens the call.
+                          <Link href={callHref(c.id)} scroll={false} className="block space-y-1.5 rounded-lg hover:opacity-80">
+                            <span className="flex flex-wrap items-center gap-1.5">
+                              <ScoreBadge score={c.ai.score} withLevel />
+                              {c.ai.reason && (
+                                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">
+                                  {NOT_BOOKED_REASONS[c.ai.reason as keyof typeof NOT_BOOKED_REASONS] ?? c.ai.reason}
+                                </span>
+                              )}
                             </span>
+                            {(c.ai.opportunity ?? c.ai.summary) && <span className="block text-xs leading-snug text-slate-700">{c.ai.opportunity ?? c.ai.summary}</span>}
+                            {c.ai.nextAction && (
+                              <span className="block text-xs leading-snug">
+                                <span className="font-semibold text-brand-800">Next step: </span>
+                                <span className="text-slate-700">{c.ai.nextAction}</span>
+                              </span>
+                            )}
                           </Link>
                         ) : c.outcome === "answered" && c.bookingConfirmed && c.ai?.summary ? (
-                          <span className="line-clamp-2 text-xs text-slate-500" title={c.ai?.summary}>
-                            {c.ai?.summary}
-                          </span>
+                          <span className="block text-xs leading-snug text-slate-600">{c.ai.summary}</span>
                         ) : (
                           <span className="text-xs text-slate-400">{c.outcome === "answered" && c.transcriptStatus === "completed" ? "Not analysed" : "—"}</span>
                         )}
@@ -473,9 +579,12 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
         )}
         {total > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-slate-50/60 px-4 py-3 text-sm text-slate-600">
-            <span>
-              {((filters.page - 1) * PAGE_SIZE + 1).toLocaleString("en-GB")}–{Math.min(filters.page * PAGE_SIZE, total).toLocaleString("en-GB")} of {total.toLocaleString("en-GB")} calls
-            </span>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <span>
+                {((filters.page - 1) * size + 1).toLocaleString("en-GB")}–{Math.min(filters.page * size, total).toLocaleString("en-GB")} of {total.toLocaleString("en-GB")} calls
+              </span>
+              <CallsPager baseHref={query({ size: undefined })} page={filters.page} size={size} total={total} sizes={PAGE_SIZES} defaultSize={PAGE_SIZE} />
+            </div>
             <div className="flex gap-2">
               {filters.page > 1 && (
                 <Link href={query({ page: filters.page - 1 })} className={buttonClass("secondary")}>
@@ -491,7 +600,8 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
           </div>
         )}
       </section>
-      {showPatients && openPatient && (
+      )}
+      {(showPatients || missedPatients) && openPatient && (
         <Suspense fallback={<DialogLoading />}>
           <PatientDialog sembleId={openPatient} user={user} timeZone={timeZone} closeHref={patientHref(undefined)} />
         </Suspense>
@@ -502,5 +612,31 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
         </Suspense>
       )}
     </div>
+  );
+}
+
+/** Missed Calls: the Semble patient(s) with the caller's number (name and Patient ID), or "Patient Not Found". */
+function MissedPatient({ match, href }: { match: PatientMatch | undefined; href: (id: string | undefined) => string }) {
+  if (!match || match.status === "no_number") return <span className="text-xs text-slate-400">No caller number</span>;
+  if (match.status === "not_found") return <span className="whitespace-nowrap text-xs font-medium text-slate-500">Patient Not Found</span>;
+  if (match.status === "several")
+    return (
+      <Link href={`/semble/patients?q=${encodeURIComponent(match.number)}`} className="text-xs font-medium text-amber-700 hover:underline" title="Too many patients share this number to tell who called">
+        {match.count} patients share this number
+      </Link>
+    );
+  return (
+    <ul className="space-y-1.5">
+      {match.patients.length > 1 && <li className="text-[11px] text-slate-500">{match.patients.length} patients share this number</li>}
+      {match.patients.map((p) => (
+        <li key={p.id}>
+          <Link href={href(p.id)} scroll={false} className="inline-flex items-center gap-1 whitespace-nowrap font-medium text-brand-700 hover:text-brand-800 hover:underline" title="View this patient's details from Semble">
+            <UserRound className="size-3.5 text-slate-400" aria-hidden />
+            {p.name}
+          </Link>
+          <PatientId id={p.id} className="flex max-w-56 pl-5" />
+        </li>
+      ))}
+    </ul>
   );
 }

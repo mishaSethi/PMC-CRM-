@@ -19,7 +19,7 @@
 import { closeDb, getPool } from "@/db/client";
 import { assertProcessorApproved, ProcessorNotApprovedError } from "@/integrations/processor-gate";
 import { SembleClient } from "@/integrations/semble/client";
-import { errorReason, getSyncState, importStep, pollChanges, pruneLog, recordError, updateSyncState, writeLog } from "@/integrations/semble/sync";
+import { errorReason, fetchMissingPatients, getSyncState, importStep, pollChanges, pruneLog, recordError, updateSyncState, writeLog } from "@/integrations/semble/sync";
 import { getEnv } from "@/lib/env";
 import { BOOKING_WINDOW_DAYS, verifyCallBookings } from "@/modules/booking-match/verify";
 
@@ -114,6 +114,19 @@ async function main() {
         });
         await pruneLog();
         log(`poll: ${r.patients} patients, ${r.bookings} bookings, ${r.skipped} skipped`);
+
+        // Bookings whose patient the CRM does not have yet: fetch those patients by Semble Patient ID.
+        phaseStartedAt = new Date();
+        const mp = await fetchMissingPatients(client);
+        if (mp.found || mp.notFound) {
+          await writeLog({
+            kind: "poll",
+            startedAt: phaseStartedAt,
+            patients: mp.found,
+            detail: `Fetched ${mp.found} patient${mp.found === 1 ? "" : "s"} that bookings referred to by Patient ID${mp.notFound ? ` (${mp.notFound} no longer in Semble)` : ""}${mp.waiting ? `, ${mp.waiting} more next round` : ""}`,
+          });
+          log(`missing patients: ${mp.found} fetched, ${mp.notFound} not in Semble, ${mp.waiting} waiting`);
+        }
 
         // Booking verification (local tables only). Recent calls: a new booking can only
         // follow a call made within the booking window.

@@ -13,7 +13,7 @@ import { ANALYSIS_JSON_SCHEMA, parseAnswer } from "./contract";
  */
 
 export const MAX_ATTEMPTS = 4;
-const PROMPT_VERSION = "call-analysis-v1";
+const PROMPT_VERSION = "call-analysis-v2";
 
 // ------------------------------------------------------------------ state & log
 
@@ -124,7 +124,8 @@ Rules:
 - The transcript is automatic speech-to-text: fix obvious mishearings of clinic service and location names using the lists below.
 - Use the exact service and location names from the lists when one fits.
 - Staff introduce themselves by name; that is NOT the patient. The patient may be someone other than the caller (e.g. a child).
-- "booking_outcome": if the call facts say a confirmed booking was found in the practice system after the call, the outcome is "booked".
+- "booking_outcome" and "booking_status": if the call facts say a confirmed booking was found in the practice system after the call, both are "booked". Otherwise "booked" only when staff clearly confirmed a specific appointment on the call. An appointment that was discussed but not confirmed (times offered, slot held, caller or clinic to call back to arrange it) is "pending" – never "booked".
+- "patient": only details actually said on the call, as said. Never guess, complete or make up a name, date of birth, phone number, email or address; use null when a detail was not said or was unclear. A date of birth needs day, month and year. The caller's number from the phone system is NOT a detail said on the call.
 - "not_booked_reasons": the real reasons a booking did not happen, most important first; use "call_handling" when staff did not offer a booking or handled the call poorly; use "other" with a clear detail for anything that does not fit.
 - "opportunity.score": 0–100 likelihood the caller would book if the clinic follows up well. Booked calls, wrong numbers, suppliers, and calls about an existing booking score 0–10. A clear need with a fixable objection (price, timing, location) scores high.
 - Write in short, plain British English for busy reception staff.
@@ -137,7 +138,7 @@ const clock = (ms: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
-async function buildUserMessage(callId: string, timeZone: string): Promise<string | null> {
+async function buildUserMessage(callId: string, timeZone: string): Promise<{ text: string; staffName: string | null; startedAt: Date } | null> {
   const { rows } = await getDb().execute(sql`
     select c.direction, c.outcome, c.started_at, c.duration_sec, c.phone_line_name, c.xelion_user_name,
       t.turns, t.entities,
@@ -178,7 +179,7 @@ async function buildUserMessage(callId: string, timeZone: string): Promise<strin
   ];
   const role = (x: string) => (x === "staff" ? "Staff" : x === "caller" ? "Caller" : "Speaker");
   const lines = r.turns.map((u) => `[${role(u.role)} ${clock(u.start)}] ${redact(u.text, secrets)}`);
-  return `CALL FACTS\n${facts.join("\n")}\n\nTRANSCRIPT\n${lines.join("\n")}`;
+  return { text: `CALL FACTS\n${facts.join("\n")}\n\nTRANSCRIPT\n${lines.join("\n")}`, staffName: r.xelion_user_name, startedAt: new Date(r.started_at) };
 }
 
 // ------------------------------------------------------------------ analyse one call
@@ -207,7 +208,7 @@ export async function analyseCall(callId: string, opts: { source: "worker" | "ma
   try {
     answer = await generateJson<unknown>({
       system: SYSTEM(await clinicContext()),
-      user: message,
+      user: message.text,
       schemaName: "call_analysis",
       schema: ANALYSIS_JSON_SCHEMA as unknown as Record<string, unknown>,
       cacheKey: PROMPT_VERSION,
@@ -223,7 +224,7 @@ export async function analyseCall(callId: string, opts: { source: "worker" | "ma
 
   let result;
   try {
-    result = parseAnswer(answer.data);
+    result = parseAnswer(answer.data, { staffName: message.staffName, startedAt: message.startedAt });
   } catch {
     await save({ ...base, status: "failed", lastError: "Grok's answer did not have the expected fields", nextAttemptAt: new Date(Date.now() + 30 * 60_000) });
     return { status: "failed", costUsd: answer.usage.costUsd ?? 0, error: "Unexpected answer" };

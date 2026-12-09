@@ -79,16 +79,28 @@ export const calls = pgTable(
     /** Other Xelion fields worth keeping (transfer names, after-call type, …). */
     details: jsonb().$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
 
+    /**
+     * Last 10 digits of the customer's number (the caller on incoming calls, the
+     * number dialled on outgoing ones), kept by the database. Links a customer's
+     * calls together quickly (missed call callbacks) without cleaning numbers per query.
+     */
+    customerKey: text().generatedAlwaysAs(
+      sql`right(regexp_replace(coalesce(case when direction = 'inbound' then from_number else to_number end, ''), '[^0-9]', '', 'g'), 10)`,
+    ),
+
     xelionLastModified: timestamp({ withTimezone: true }),
     lastSyncedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
     ...timestamps,
   },
   (t) => [
-    index("calls_started_at_idx").on(t.startedAt.desc()),
+    // (started_at, id): the call lists sort on both, so the newest page is read straight from the index.
+    index("calls_started_at_idx").on(t.startedAt.desc(), t.id.desc()),
     index("calls_from_number_idx").on(t.fromNumber),
     index("calls_to_number_idx").on(t.toNumber),
     index("calls_assigned_user_idx").on(t.assignedUserId, t.startedAt.desc()),
-    index("calls_outcome_idx").on(t.outcome, t.startedAt.desc()),
+    index("calls_outcome_idx").on(t.outcome, t.startedAt.desc(), t.id.desc()),
+    // A customer's calls in time order (missed call callbacks).
+    index("calls_customer_key_idx").on(t.customerKey, t.startedAt.desc()),
     index("calls_xelion_user_idx").on(t.xelionUserRef),
     // Trigram indexes (pg_trgm) for the "contains" search on Leads / Missed Calls.
     index("calls_from_number_trgm_idx").using("gin", t.fromNumber.op("gin_trgm_ops")),

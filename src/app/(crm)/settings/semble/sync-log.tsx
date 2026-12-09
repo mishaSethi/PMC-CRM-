@@ -289,7 +289,7 @@ const FILTER_LABEL: Record<LogKindFilter, string> = {
 
 export async function SyncLog({ kind, page, timeZone }: { kind: LogKindFilter; page: number; timeZone: string }) {
   await io(); // reads the current time ("5 minutes ago", today/yesterday)
-  const { rows, total, last24h } = await listSyncLog({ kind, page });
+  const { rows, total, last24h } = await listSyncLog({ kind, page, todayIn: timeZone });
   const pages = Math.max(1, Math.ceil(total / LOG_PAGE_SIZE));
   const href = (k: LogKindFilter, p = 1) => `/settings/semble?${new URLSearchParams({ ...(k !== "all" ? { log: k } : {}), ...(p > 1 ? { logPage: String(p) } : {}) })}#sync-log`;
 
@@ -302,7 +302,7 @@ export async function SyncLog({ kind, page, timeZone }: { kind: LogKindFilter; p
   }
 
   return (
-    <SettingsPanel title="Sync history" description="What the CRM did with Semble, newest first. Times are in the clinic's time zone. History is kept for 90 days.">
+    <SettingsPanel title="Sync history" description="What the CRM did with Semble today, newest first. It starts fresh every day at midnight. Times are in the clinic's time zone.">
       <div id="sync-log" className="space-y-5">
         <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-700 ring-1 ring-inset ring-slate-200">
           <strong>In the last 24 hours:</strong> Semble was checked {plural(last24h.polls, "time")}, {plural(last24h.patients, "patient")} and {plural(last24h.bookings, "booking")}{" "}
@@ -333,7 +333,7 @@ export async function SyncLog({ kind, page, timeZone }: { kind: LogKindFilter; p
         </div>
 
         {items.length === 0 ? (
-          <p className="py-8 text-center text-sm text-slate-500">Nothing to show yet.</p>
+          <p className="py-8 text-center text-sm text-slate-500">Nothing recorded yet today.</p>
         ) : (
           days.map((day) => (
             <section key={day.label}>

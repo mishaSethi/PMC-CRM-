@@ -309,6 +309,54 @@ export async function pollChanges(client: SembleClient): Promise<{ patients: num
   return { patients, bookings, skipped: total.skipped, since, lastSkipReason: total.lastSkipReason };
 }
 
+// Patient IDs Semble returned nothing for (deleted or merged patients), so they are not asked for again until the worker restarts.
+const notInSemble = new Set<string>();
+
+/**
+ * Fetches, by Semble Patient ID, patients that bookings refer to but the CRM
+ * does not have yet (for example a patient created and booked between two
+ * checks), so every booking is linked to its patient. Read-only, a few per
+ * round; only once the full patient import has finished.
+ */
+export async function fetchMissingPatients(client: SembleClient, limit = 25): Promise<{ found: number; notFound: number; waiting: number }> {
+  const state = await getSyncState();
+  if (state.patientsStatus !== "completed") return { found: 0, notFound: 0, waiting: 0 };
+  const { rows } = await getDb().execute(sql`
+    select distinct b.patient_semble_id as id
+    from semble_bookings b
+    where b.patient_semble_id is not null
+      -- Recently made or changed bookings only: older ones point at patients since deleted or merged in Semble.
+      and coalesce(b.semble_updated_at, b.semble_created_at) >= now() - interval '30 days'
+      and not exists (select 1 from semble_patients p where p.semble_id = b.patient_semble_id)
+    limit 1000`);
+  const missing = (rows as { id: string }[]).map((r) => r.id).filter((id) => !notInSemble.has(id));
+  let found = 0;
+  let notFound = 0;
+  for (const id of missing.slice(0, limit)) {
+    // Semble Patient IDs are 24 hexadecimal characters; anything else cannot be looked up.
+    if (!/^[0-9a-f]{24}$/i.test(id)) {
+      notInSemble.add(id);
+      notFound++;
+      continue;
+    }
+    try {
+      const p = await client.getPatient(id);
+      if (p && (await upsertPatients([p])).saved > 0) found++;
+      else {
+        notInSemble.add(id);
+        notFound++;
+      }
+    } catch (err) {
+      // "Not found" style answers: remember and move on. Connection or permission problems stop the round.
+      if (err instanceof SembleError && err.kind === "bad_response") {
+        notInSemble.add(id);
+        notFound++;
+      } else throw err;
+    }
+  }
+  return { found, notFound, waiting: Math.max(0, missing.length - found - notFound) };
+}
+
 /** Connection test for Settings: reads one patient and one booking (read-only). */
 export async function testConnection(client: SembleClient): Promise<{ patientsVisible: boolean; bookingsVisible: boolean }> {
   const [patients, bookings] = await Promise.all([

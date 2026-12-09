@@ -151,8 +151,21 @@ export function ActivityChart({ data, unit }: { data: ActivityPoint[]; unit: "da
             {rows.map((r, i) => {
               const show = i % labelEvery === 0 || i === n - 1;
               return (
-                <span key={r.key} className={`flex-1 whitespace-nowrap text-center ${hover === i ? "font-medium text-slate-700" : ""}`}>
-                  {show ? (i === n - 1 && n > 1 ? CURRENT[unit] : label(r.key, unit)) : ""}
+                // Labels are wider than a column on small screens: centred over their column, except the first
+                // and last, which line up with the chart's edges so they never stick out of the card.
+                <span key={r.key} className={`relative h-4 min-w-0 flex-1 ${hover === i ? "font-medium text-slate-700" : ""}`}>
+                  {show && (
+                    <span
+                      className={`absolute top-0 whitespace-nowrap ${
+                        i === n - 1 && n > 1 ? "right-0" : i === 0 ? "left-0" : "left-1/2 -translate-x-1/2"
+                      } ${
+                        // Phones: every other date only, so neighbouring labels do not run into each other.
+                        i !== n - 1 && (i / labelEvery) % 2 === 1 ? "max-sm:hidden" : ""
+                      }`}
+                    >
+                      {i === n - 1 && n > 1 ? CURRENT[unit] : label(r.key, unit)}
+                    </span>
+                  )}
                 </span>
               );
             })}

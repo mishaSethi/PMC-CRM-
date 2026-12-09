@@ -7,6 +7,7 @@ import { Suspense } from "react";
 import { PageHeader } from "@/components/page-header";
 import { bookingStatus, withParams } from "@/components/semble/format";
 import { DialogLoading, PatientDialog } from "@/components/semble/patient-dialog";
+import { PatientId } from "@/components/semble/patient-id";
 import { AccessDenied } from "@/components/settings/panel";
 import { buttonClass, inputClass } from "@/components/ui/styles";
 import { can, requireUser } from "@/lib/auth/dal";
@@ -211,9 +212,12 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
                       <td className="whitespace-nowrap px-4 py-3 tabular-nums">{formatDateTime(b.startsAt, tz)}</td>
                       <td className="px-4 py-3">
                         {b.patientSembleId ? (
-                          <Link href={href({ view: b.patientSembleId })} scroll={false} className="font-medium text-brand-700 hover:underline">
-                            {b.patientName ?? "Unknown patient"}
-                          </Link>
+                          <>
+                            <Link href={href({ view: b.patientSembleId })} scroll={false} className="font-medium text-brand-700 hover:underline">
+                              {b.patientName ?? "Unknown patient"}
+                            </Link>
+                            <PatientId id={b.patientSembleId} className="mt-0.5 flex max-w-60" />
+                          </>
                         ) : (
                           <span className="font-medium">{b.patientName ?? "—"}</span>
                         )}

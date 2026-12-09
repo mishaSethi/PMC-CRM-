@@ -7,6 +7,7 @@ import { Suspense } from "react";
 import { PageHeader } from "@/components/page-header";
 import { ageOn, formatDob, withParams } from "@/components/semble/format";
 import { DialogLoading, PatientDialog } from "@/components/semble/patient-dialog";
+import { PatientId } from "@/components/semble/patient-id";
 import { AccessDenied } from "@/components/settings/panel";
 import { buttonClass, inputClass } from "@/components/ui/styles";
 import { can, requireUser } from "@/lib/auth/dal";
@@ -124,6 +125,7 @@ async function PatientsSection({ searchParams }: { searchParams: PageProps<"/sem
                         <Link href={href({ view: p.sembleId })} scroll={false} className="font-medium text-brand-700 hover:underline">
                           {[p.title, p.fullName].filter(Boolean).join(" ") || "Unnamed patient"}
                         </Link>
+                        <PatientId id={p.sembleId} className="mt-0.5 flex max-w-60" />
                         {(p.archived || p.deceased) && (
                           <p className="text-xs">
                             {p.archived && <span className="mr-1 text-amber-700">Archived</span>}

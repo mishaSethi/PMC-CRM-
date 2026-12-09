@@ -22,12 +22,23 @@ export type CallAnalysisResult = {
   serviceRequested: string | null;
   locationRequested: string | null;
   bookingOutcome: string;
+  /** booked | pending | not_booked (analyses made before this field existed have none). */
+  bookingStatus?: string;
   notBookedReasons: NotBookedReason[];
   opportunity: { score: number; level: "high" | "medium" | "low" | "none"; summary: string; recommendedAction: string };
   followUp: { needed: boolean; promisedByStaff: boolean; due: string | null; note: string | null };
   sentiment: { caller: string; staff: string; reason: string };
   staffHandling: { score: number; offeredBooking: boolean; tookContactDetails: boolean; notes: string };
-  patient: { name: string | null; dateOfBirth: string | null; email: string | null; callerRelation: string | null };
+  /** Only what was said on the call; null when not said (never guessed). */
+  patient: {
+    name: string | null;
+    dateOfBirth: string | null;
+    email: string | null;
+    callerRelation: string | null;
+    phoneNumber?: string | null;
+    address?: string | null;
+    otherDetails?: string[];
+  };
   competitorMentioned: string | null;
   keyQuotes: string[];
 };

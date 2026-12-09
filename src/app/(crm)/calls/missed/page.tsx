@@ -32,5 +32,5 @@ async function MissedSection({ searchParams }: { searchParams: PageProps<"/calls
   if (!scope) return <AccessDenied />;
   const [sp, settings] = await Promise.all([searchParams, getSettings()]);
   const filters = { ...parseCallFilters(sp, { period: "7d" }), outcome: "missed" as const, direction: "inbound" as const };
-  return <CallsView user={user} scope={scope} filters={filters} timeZone={settings["general.timezone"]} basePath="/calls/missed" fixedOutcome="missed" openCall={(Array.isArray(sp.call) ? sp.call[0] : sp.call)?.slice(0, 40) || undefined} />;
+  return <CallsView user={user} scope={scope} filters={filters} timeZone={settings["general.timezone"]} basePath="/calls/missed" fixedOutcome="missed" openPatient={(Array.isArray(sp.patient) ? sp.patient[0] : sp.patient)?.slice(0, 40) || undefined} openCall={(Array.isArray(sp.call) ? sp.call[0] : sp.call)?.slice(0, 40) || undefined} />;
 }

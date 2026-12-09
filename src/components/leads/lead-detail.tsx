@@ -7,6 +7,7 @@ import { CallDialog } from "@/components/calls/call-dialog";
 import { LeadDetailsForm, NoteForm, StageBar } from "@/components/leads/lead-controls";
 import { ScoreBadge } from "@/components/leads/score-badge";
 import { DialogLoading } from "@/components/semble/patient-dialog";
+import { PatientId } from "@/components/semble/patient-id";
 import { can, type CurrentUser } from "@/lib/auth/dal";
 import { formatDateTime } from "@/lib/format";
 import { resolveScope } from "@/lib/rbac/permissions";
@@ -56,6 +57,14 @@ export async function LeadDetail({ id, openCall, user, tz }: { id: string; openC
               <span className="tabular-nums">{lead.phone}</span>
               {lead.detailsSource && <span className="ml-2 text-xs text-slate-500">· {SOURCE[lead.detailsSource] ?? lead.detailsSource}</span>}
             </p>
+            {lead.patientSembleId && can(user, "semble.read") && (
+              <p className="mt-1 flex flex-wrap items-center gap-2">
+                <PatientId id={lead.patientSembleId} />
+                <Link href={`/semble/patients?view=${lead.patientSembleId}`} className="text-xs font-semibold text-brand-700 hover:text-brand-800">
+                  Open patient →
+                </Link>
+              </p>
+            )}
             <p className="mt-1 text-xs text-slate-500">
               Lead since {at(lead.createdAt)} · {lead.source === "missed_call" ? "from a missed call" : lead.source === "answered_call" ? "added from a call" : "added by hand"} · {lead.missedCount} missed call
               {lead.missedCount === 1 ? "" : "s"}

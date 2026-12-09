@@ -75,12 +75,6 @@ export const EXTERNAL_PROCESSORS = [
     dataCategories: ["patient_identifiers", "bookings"],
   },
   {
-    key: "anthropic",
-    name: "Anthropic (Claude)",
-    purpose: "AI extraction and analysis of call transcripts",
-    dataCategories: ["call_transcripts"],
-  },
-  {
     key: "transcription:assemblyai",
     name: "AssemblyAI (EU)",
     purpose: "Speech-to-text of call recordings, processed on AssemblyAI EU servers; transcripts are deleted there after the CRM reads them",

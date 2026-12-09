@@ -10,10 +10,12 @@ export type SetupStatus = {
   retention: { total: number; approved: number };
 };
 
-const ENV_SWITCH: Record<string, "XELION_ENABLED" | "SEMBLE_ENABLED" | "AI_ANALYSIS_ENABLED"> = {
+/** The .env switch that turns each external service on (keys match external_processors.key). */
+const ENV_SWITCH: Record<string, "XELION_ENABLED" | "SEMBLE_ENABLED" | "TRANSCRIPTION_ENABLED" | "AI_ANALYSIS_ENABLED"> = {
   xelion: "XELION_ENABLED",
   semble: "SEMBLE_ENABLED",
-  anthropic: "AI_ANALYSIS_ENABLED",
+  "transcription:assemblyai": "TRANSCRIPTION_ENABLED",
+  "ai:xai": "AI_ANALYSIS_ENABLED",
 };
 
 /** Real configuration state from the database – used on the dashboard until CRM data exists. */

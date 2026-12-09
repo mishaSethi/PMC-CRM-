@@ -169,17 +169,32 @@ export async function syncLeads(): Promise<LeadSyncResult> {
  */
 async function markWon(timeZone: string, leadId?: string, before?: Date): Promise<number> {
   const db = getDb();
+  // A booking counts when it matches one of the lead's calls by phone number (call_booking_matches), or –
+  // once the lead is linked to a Semble patient – when that Patient ID has a booking made within 7 days
+  // after the lead's calls (the caller may have booked from another number or online).
   const { rows } = await db.execute(sql`
-    select distinct on (l.id) l.id, m.call_id, m.booking_semble_id, m.patient_semble_id, m.booking_created_at, m.booking_starts_at,
-      b.appointment_title, b.location_name
-    from leads l
-    join calls c on ${callOfLead("c")} and c.started_at >= l.first_call_at - interval '1 minute'
-    join call_booking_matches m on m.call_id = c.id
-    left join semble_bookings b on b.semble_id = m.booking_semble_id
-    where l.stage not in ('won', 'lost')
-      ${leadId ? sql`and l.id = ${leadId}` : sql``}
-      ${before ? sql`and m.booking_created_at <= ${before}` : sql``}
-    order by l.id, m.booking_created_at
+    select distinct on (x.id) x.* from (
+      select l.id, m.call_id, m.booking_semble_id, m.patient_semble_id, m.booking_created_at, m.booking_starts_at,
+        b.appointment_title, b.location_name
+      from leads l
+      join calls c on ${callOfLead("c")} and c.started_at >= l.first_call_at - interval '1 minute'
+      join call_booking_matches m on m.call_id = c.id
+      left join semble_bookings b on b.semble_id = m.booking_semble_id
+      where l.stage not in ('won', 'lost')
+        ${leadId ? sql`and l.id = ${leadId}` : sql``}
+        ${before ? sql`and m.booking_created_at <= ${before}` : sql``}
+      union all
+      select l.id, null::uuid, b.semble_id, b.patient_semble_id, b.semble_created_at, b.starts_at, b.appointment_title, b.location_name
+      from leads l
+      join semble_bookings b on b.patient_semble_id = l.patient_semble_id
+      where l.stage not in ('won', 'lost') and l.patient_semble_id is not null
+        and not b.deleted and coalesce(b.status, 'confirmed') = 'confirmed'
+        and b.semble_created_at >= l.first_call_at - interval '1 minute'
+        and b.semble_created_at <= l.last_call_at + interval '7 days'
+        ${leadId ? sql`and l.id = ${leadId}` : sql``}
+        ${before ? sql`and b.semble_created_at <= ${before}` : sql``}
+    ) x
+    order by x.id, x.booking_created_at
   `);
   for (const w of rows as {
     id: string;

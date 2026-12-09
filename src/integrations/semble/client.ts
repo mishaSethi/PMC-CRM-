@@ -54,6 +54,11 @@ export const PATIENTS_QUERY = `query CrmPatients($cursorPagination: CursorPagina
   }
 }`;
 
+/** One patient by Semble Patient ID (docs.semble.io: patient(id: ID!): Patient). */
+export const PATIENT_QUERY = `query CrmPatient($id: ID!) {
+  patient(id: $id) { ${PATIENT_FIELDS} }
+}`;
+
 export const BOOKINGS_QUERY = `query CrmBookings($dateRange: DateRange, $pagination: Pagination, $options: QueryOptions) {
   bookings(dateRange: $dateRange, pagination: $pagination, options: $options) {
     data { ${BOOKING_FIELDS} }
@@ -130,6 +135,12 @@ export class SembleClient {
     });
     if (!Array.isArray(data.patients?.data)) throw new SembleError("bad_response", "Semble patients response had no data list.");
     return data.patients;
+  }
+
+  /** One patient by Semble Patient ID; null when Semble has no such patient (e.g. deleted or merged). */
+  async getPatient(id: string): Promise<SembleApiPatient | null> {
+    const data = await this.request<{ patient: SembleApiPatient | null }>(PATIENT_QUERY, { id });
+    return data.patient ?? null;
   }
 
   /** Bookings starting or ending inside dateRange, and/or changed since updatedSince. Cancelled (deleted) ones included. */

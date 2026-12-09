@@ -12,13 +12,13 @@ import { PageLoader } from "@/components/ui/page-loader";
 
 export const metadata: Metadata = { title: "Call Analysis" };
 
-/** Call Analysis: key figures (key figures, calls over time, results, clinic lines, staff) and the full call list. */
+/** Call Analysis: key figures, calls over time, results, clinic lines and staff (the call list is on All Calls). */
 export default function CallAnalysisPage({ searchParams }: PageProps<"/calls/analysis">) {
   return (
     <>
       <PageHeader
         title="Call Analysis"
-        description="Call analysis for every incoming and outgoing call from Xelion, matched with Semble bookings – followed by each call with its result, who handled it and the recording."
+        description="Call analysis for every incoming and outgoing call from Xelion, matched with Semble bookings."
         icon={BarChart3}
       />
       <Suspense fallback={<PageLoader />}>
@@ -42,6 +42,7 @@ async function AnalysisSection({ searchParams }: { searchParams: PageProps<"/cal
       filters={filters}
       timeZone={timeZone}
       basePath="/calls/analysis"
+      hideList
       openCall={(Array.isArray(sp.call) ? sp.call[0] : sp.call)?.slice(0, 40) || undefined}
       insights={
         <Suspense fallback={<AnalysisSkeleton />}>

@@ -8,6 +8,7 @@ import { formatDate, formatDateTime } from "@/lib/format";
 import { ukNumber } from "@/lib/phone";
 import { getPatientDetail, type PatientDetail } from "@/modules/semble/service";
 import { DialogShell } from "./dialog-shell";
+import { PatientId } from "./patient-id";
 import { ageOn, bookingStatus, formatDob } from "./format";
 
 /** The patient popup: everything the CRM holds about one Semble patient (read-only). */
@@ -37,6 +38,7 @@ export async function PatientDialog({ sembleId, user, timeZone, closeHref }: { s
         </span>
         <div className="min-w-0">
           <h2 className="text-xl font-semibold text-slate-900">{name}</h2>
+          <PatientId id={p.sembleId} className="mt-0.5" />
           <p className="mt-0.5 text-sm text-slate-600">
             {[p.dob ? `Born ${formatDob(p.dob)}${age !== null ? ` (age ${age})` : ""}` : null, p.gender].filter(Boolean).join(" · ") || "No date of birth in Semble"}
           </p>
@@ -147,7 +149,7 @@ export async function PatientDialog({ sembleId, user, timeZone, closeHref }: { s
       {/* Footer */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-b-2xl border-t border-slate-100 bg-slate-50/70 px-6 py-4 text-xs text-slate-500">
         <span>
-          Semble ID {p.sembleId}
+          Semble Patient ID {p.sembleId}
           {p.sembleUpdatedAt && <> · updated in Semble {formatDate(p.sembleUpdatedAt, timeZone)}</>} · copied {formatDateTime(p.lastSyncedAt, timeZone)}
         </span>
         <Link href={`/semble/bookings?patient=${encodeURIComponent(p.sembleId)}&period=all&state=all`} className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 hover:text-brand-800">

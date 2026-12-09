@@ -89,7 +89,8 @@ function Card({
   action?: React.ReactNode;
 }) {
   return (
-    <section className={clsx("rounded-2xl border border-slate-200 bg-white shadow-sm", className)}>
+    // min-w-0: as a grid item the card may shrink below its content's width, so a wide chart cannot push the page sideways on a phone.
+    <section className={clsx("min-w-0 rounded-2xl border border-slate-200 bg-white shadow-sm", className)}>
       <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
         <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
           <Icon className="size-4 text-slate-400" aria-hidden />

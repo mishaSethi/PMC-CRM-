@@ -10,8 +10,8 @@ import { calls } from "@/db/schema";
  *
  * Follow-up calls are the calls with the same customer number (incoming from
  * it, or outgoing to it) in the CALLBACK_WINDOW_DAYS after the miss. The thread
- * ends at the first answered one. Numbers are compared on their last 10 digits,
- * the expression of the calls_from_tail_idx / calls_to_tail_idx indexes, so
+ * ends at the first answered one. Numbers are compared on their last 10 digits
+ * (calls.customer_key, kept by the database), so
  * "+44 7700 900123" and "07700900123" are the same caller.
  */
 
@@ -25,16 +25,16 @@ export const CALLBACK_STATUSES = {
 } as const;
 export type CallbackStatus = keyof typeof CALLBACK_STATUSES;
 
-/** Last 10 digits of a number column. Must match the tail indexes exactly. */
-const tail = (column: SQL) => sql`right(regexp_replace(coalesce(${column}, ''), '[^0-9]', '', 'g'), 10)`;
-
-/** Calls x that follow the missed call (start, caller key) with the same customer. */
+/**
+ * Calls x that follow the missed call (start, caller key) with the same customer.
+ * calls.customer_key is the customer's number (last 10 digits) kept by the
+ * database, with an index on (customer_key, started_at).
+ */
 function followUps(start: SQL, key: SQL): SQL {
-  return sql`x.started_at > ${start}
-    and x.started_at < ${start} + make_interval(days => ${CALLBACK_WINDOW_DAYS})
+  return sql`x.customer_key = ${key}
     and length(${key}) >= 9
-    and ((x.direction = 'inbound' and ${tail(sql`x.from_number`)} = ${key})
-      or (x.direction = 'outbound' and ${tail(sql`x.to_number`)} = ${key}))`;
+    and x.started_at > ${start}
+    and x.started_at < ${start} + make_interval(days => ${CALLBACK_WINDOW_DAYS})`;
 }
 
 /**
@@ -59,8 +59,7 @@ function callbackFacts(start: Date | null): SQL {
         min(started_at) filter (where outcome = 'answered' and direction = 'outbound') over w as next_answered_out,
         min(started_at) filter (where direction = 'outbound') over w as next_out
       from (
-        select id, started_at, direction, outcome,
-          case when direction = 'inbound' then ${tail(sql`from_number`)} else ${tail(sql`to_number`)} end as k
+        select id, started_at, direction, outcome, customer_key as k
         from calls
         ${start ? sql`where started_at >= ${start}` : sql``}
       ) t
@@ -71,24 +70,34 @@ function callbackFacts(start: Date | null): SQL {
   )`;
 }
 
-/** Filter for the Missed Calls list. `start` = start of the period shown (null = all time). */
-export function callbackWhere(status: CallbackStatus, start: Date | null): SQL {
-  const ids = (cond: SQL) => sql`(select f.id from ${callbackFacts(start)} f where ${cond})`;
+/**
+ * Filter for the Missed Calls list, on the outer `calls` row. Each missed call
+ * is checked on its own through the (customer_key, started_at) index: a few
+ * index reads per call, so the cost follows the number of missed calls in the
+ * period, not the size of the calls table. Same rules as callbackFacts (a tie
+ * between an answered callback and an answered incoming call counts as a callback).
+ */
+export function callbackWhere(status: CallbackStatus): SQL {
+  const f = followUps(sql`${calls.startedAt}`, sql`${calls.customerKey}`);
+  // 'outbound' sorts after 'inbound' in the enum, so desc puts the callback first on a tie.
+  const firstReached = sql`(select x.direction from calls x where ${f} and x.outcome = 'answered' order by x.started_at, x.direction desc limit 1)`;
+  const answered = sql`exists (select 1 from calls x where ${f} and x.outcome = 'answered')`;
+  const clinicTried = sql`exists (select 1 from calls x where ${f} and x.direction = 'outbound')`;
   switch (status) {
     case "called_back":
-      return sql`${calls.id} in ${ids(sql`f.reached = 'outbound'`)}`;
+      return sql`${firstReached} = 'outbound'`;
     case "rang_again":
-      return sql`${calls.id} in ${ids(sql`f.reached = 'inbound'`)}`;
+      return sql`${firstReached} = 'inbound'`;
     case "tried":
-      return sql`${calls.id} in ${ids(sql`f.reached is null and f.tried`)}`;
+      return sql`not ${answered} and ${clinicTried}`;
     case "none":
-      return sql`${calls.id} not in ${ids(sql`f.reached is not null or f.tried`)}`;
+      return sql`not ${answered} and not ${clinicTried}`;
   }
 }
 
 /** Figures for the Missed Calls tiles, for the missed calls matching `where` (period starting at `start`). */
 export async function missedCallbackStats(where: SQL | undefined, start: Date | null) {
-  const callerKey = tail(sql`${calls.fromNumber}`);
+  const callerKey = sql`${calls.customerKey}`;
   const { rows } = await getDb().execute(sql`
     select count(*)::int as missed,
       (count(distinct ${callerKey}) filter (where length(${callerKey}) >= 9))::int as callers,
@@ -131,7 +140,7 @@ const MAX_FOLLOW_UPS = 20;
 export async function callbackThreads(missedIds: string[]): Promise<Map<string, CallbackThread>> {
   const out = new Map<string, CallbackThread>();
   if (missedIds.length === 0) return out;
-  const key = tail(sql`m.from_number`);
+  const key = sql`m.customer_key`;
   const { rows } = await getDb().execute(sql`
     select m.id as missed_id, m.started_at as m_started_at, m.direction as m_direction, m.outcome as m_outcome,
       m.duration_sec as m_duration_sec, m.xelion_user_name as m_handled_by, m.phone_line_name as m_line,
@@ -142,11 +151,11 @@ export async function callbackThreads(missedIds: string[]): Promise<Map<string, 
       select x.id, x.started_at, x.direction, x.outcome, x.duration_sec, x.xelion_user_name, x.phone_line_name
       from calls x
       where ${followUps(sql`m.started_at`, key)}
-      order by x.started_at
+      order by x.started_at, x.direction desc
       limit ${MAX_FOLLOW_UPS}
     ) f on true
     where m.id in (${sql.join(missedIds.map((id) => sql`${id}`), sql`, `)})
-    order by m.id, f.started_at
+    order by m.id, f.started_at, f.direction desc
   `);
 
   const date = (v: unknown) => (v instanceof Date ? v : new Date(String(v)));

@@ -251,6 +251,9 @@ function bookingWhere(f: BookingFilters, timeZone: string, withState = true): SQ
         ilike(sembleBookings.appointmentTitle, like),
         ilike(sembleBookings.locationName, like),
         ilike(sembleBookings.reference, like),
+        // Semble Patient ID or booking ID, pasted in full.
+        eq(sembleBookings.patientSembleId, f.q),
+        eq(sembleBookings.sembleId, f.q),
       ),
     );
   }
@@ -505,8 +508,11 @@ function logWhere(kind: LogKindFilter): SQL | undefined {
   }
 }
 
-export async function listSyncLog(f: { kind: LogKindFilter; page: number }) {
-  const where = logWhere(f.kind);
+export async function listSyncLog(f: { kind: LogKindFilter; page: number; /** Only entries since midnight today in this time zone. */ todayIn?: string }) {
+  const where = and(
+    logWhere(f.kind),
+    f.todayIn ? sql`${sembleSyncLog.startedAt} >= (date_trunc('day', now() at time zone ${f.todayIn}) at time zone ${f.todayIn})` : undefined,
+  );
   const db = getDb();
   const since24h = new Date(Date.now() - 86400_000);
   const n = (cond: SQL) => sql<number>`count(*) filter (where ${cond})`.mapWith(Number);

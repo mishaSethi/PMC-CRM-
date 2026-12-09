@@ -12,6 +12,11 @@ import { resolveScope } from "@/lib/rbac/permissions";
 import { getAnalysis } from "@/modules/analysis/service";
 import { createLeadFromCallAction } from "@/modules/leads/actions";
 import { leadForNumber } from "@/modules/leads/service";
+import { CompetitorLabel } from "@/components/competitors/competitor-label";
+import { can } from "@/lib/auth/dal";
+import { scanCallCompetitorsAction } from "@/modules/competitors/actions";
+import { COMPETITOR_KINDS, SAID_BY } from "@/modules/competitors/contract";
+import { getCallCompetitors, type CallCompetitor } from "@/modules/competitors/service";
 import { CallAnalysisPanel } from "./call-analysis-panel";
 import { CallbackBadge, CallbackDetails } from "./callback-log";
 import { RecordingPlayer } from "./recording-player";
@@ -107,7 +112,74 @@ function Info({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-function Transcript({ t, timeZone }: { t: CallTranscript; timeZone: string }) {
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Marks other clinics' names in a transcript line; the "Competitor Mentioned" label follows the first time each is named. */
+function withMentions(text: string, mentions: CallCompetitor[], labelled: Set<string>, linked: boolean): React.ReactNode {
+  if (!mentions.length) return text;
+  const terms = [...mentions].sort((a, b) => b.mentionedAs.length - a.mentionedAs.length);
+  const re = new RegExp(`(${terms.map((m) => escapeRegExp(m.mentionedAs)).join("|")})`, "gi");
+  return text.split(re).map((part, i) => {
+    const m = i % 2 === 1 ? terms.find((x) => x.mentionedAs.toLowerCase() === part.toLowerCase()) : undefined;
+    if (!m) return part;
+    const first = !labelled.has(m.mentionId);
+    labelled.add(m.mentionId);
+    return (
+      <span key={i}>
+        <mark className="rounded bg-amber-100 px-0.5 font-medium text-amber-900">{part}</mark>
+        {first && (
+          <>
+            {" "}
+            <CompetitorLabel competitorId={m.competitorId} mentionId={m.mentionId} name={m.name} kind={m.kind} linked={linked} size="xs" />
+          </>
+        )}
+      </span>
+    );
+  });
+}
+
+/** Other clinics named on the call (Keywords → Competitors), found by Grok from the transcript. */
+function CompetitorsSection({ callId, data, linked }: { callId: string; data: { checked: boolean; failed: boolean; mentions: CallCompetitor[] }; linked: boolean }) {
+  return (
+    <section className="rounded-2xl border border-slate-200 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h3 className="text-sm font-semibold text-slate-900">Other clinics mentioned</h3>
+        {data.checked ? (
+          <ActionButton action={scanCallCompetitorsAction.bind(null, callId)} label="Check again" pendingText="Checking…" variant="secondary" />
+        ) : null}
+      </div>
+      {!data.checked ? (
+        <div className="mt-2 space-y-3">
+          <p className="text-sm text-slate-600">
+            {data.failed ? "The last check did not work. " : "Not checked yet. "}
+            New calls are checked automatically by Grok once AI analysis is switched on.
+          </p>
+          <ActionButton action={scanCallCompetitorsAction.bind(null, callId)} label="Check for competitors" pendingText="Checking…" variant="secondary" />
+        </div>
+      ) : data.mentions.length === 0 ? (
+        <p className="mt-2 text-sm text-slate-500">No other clinic was named on this call.</p>
+      ) : (
+        <ul className="mt-3 space-y-3">
+          {data.mentions.map((m) => (
+            <li key={m.mentionId} className="text-sm">
+              <p className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-slate-900">{m.name}</span>
+                <CompetitorLabel competitorId={m.competitorId} mentionId={m.mentionId} name={m.name} kind={m.kind} linked={linked} />
+                {m.kind !== "competitor" && <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">{COMPETITOR_KINDS[m.kind]}</span>}
+                {m.saidBy && <span className="text-xs text-slate-500">said by {SAID_BY[m.saidBy as keyof typeof SAID_BY]?.toLowerCase() ?? m.saidBy}</span>}
+              </p>
+              {m.context && <p className="mt-0.5 text-slate-700">{m.context}</p>}
+              {m.quote && <p className="mt-0.5 text-xs italic text-slate-500">“{m.quote}”</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Transcript({ t, timeZone, mentions = [], linked = false }: { t: CallTranscript; timeZone: string; mentions?: CallCompetitor[]; linked?: boolean }) {
+  const labelled = new Set<string>();
   const secrets = sensitiveTexts(t.entities);
   const turns = (t.turns ?? []).map((u) => ({ ...u, text: redact(u.text, secrets) }));
   // Sentences AssemblyAI marked as negative, so the reader can spot difficult moments.
@@ -137,7 +209,7 @@ function Transcript({ t, timeZone }: { t: CallTranscript; timeZone: string }) {
                   {ROLE[u.role]}
                   {u.role === "unknown" ? ` ${u.speaker}` : ""} · {clock(u.start)}
                 </p>
-                {u.text}
+                {withMentions(u.text, mentions, labelled, linked)}
               </div>
             </li>
           ))}
@@ -160,7 +232,9 @@ export async function CallDialog({ callId, user, timeZone, closeHref }: { callId
   const inbound = call.direction === "inbound";
   const customerNumber = inbound ? call.fromNumber : call.toNumber;
   const canLeads = resolveScope(user.permissions, "leads.read") !== null;
-  const [t, analysis, lead] = await Promise.all([getTranscript(call.id), getAnalysis(call.id), canLeads ? leadForNumber(customerNumber) : null]);
+  const [t, analysis, lead, competitorsFound] = await Promise.all([getTranscript(call.id), getAnalysis(call.id), canLeads ? leadForNumber(customerNumber) : null, getCallCompetitors(call.id)]);
+  // The "Competitor Mentioned" label links to Keywords → Competitors for users who can open it.
+  const competitorLinks = can(user, "keywords.read");
   // Missed incoming call: the callbacks and later calls from the same number.
   const thread = inbound && call.outcome === "missed" ? (await callbackThreads([call.id])).get(call.id) : undefined;
   const caller = inbound ? (call.fromName ?? call.fromNumber) : (call.toName ?? call.toNumber);
@@ -219,6 +293,8 @@ export async function CallDialog({ callId, user, timeZone, closeHref }: { callId
 
         <CallAnalysisPanel callId={call.id} a={analysis} hasTranscript={t?.status === "completed"} booked={call.booked} timeZone={timeZone} />
 
+        {t?.status === "completed" && <CompetitorsSection callId={call.id} data={competitorsFound} linked={competitorLinks} />}
+
         <section>
           <h3 className="text-sm font-semibold text-slate-900">Recording</h3>
           <div className="mt-2">{call.recordingAvailable ? <RecordingPlayer callId={call.id} /> : <p className="text-sm text-slate-500">No recording in Xelion.</p>}</div>
@@ -233,7 +309,7 @@ export async function CallDialog({ callId, user, timeZone, closeHref }: { callId
             {t?.status === "completed" ? (
               <div className="space-y-6">
                 <Entities t={t} />
-                <Transcript t={t} timeZone={timeZone} />
+                <Transcript t={t} timeZone={timeZone} mentions={competitorsFound.mentions} linked={competitorLinks} />
               </div>
             ) : call.recordingAvailable ? (
               <div className="space-y-3">
