@@ -96,6 +96,7 @@ const cardFields = {
   followUpAt: leads.followUpAt,
   lostReason: leads.lostReason,
   stageChangedAt: leads.stageChangedAt,
+  patientSembleId: leads.patientSembleId,
 };
 
 export type LeadCard = Awaited<ReturnType<typeof listLeadsList>>["rows"][number];

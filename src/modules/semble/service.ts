@@ -9,6 +9,7 @@ import type { CurrentUser } from "@/lib/auth/dal";
 import { addDays, parseDay, startOfDayIn, todayIn } from "@/lib/dates";
 import { getEnv } from "@/lib/env";
 import { callsScope, scopeWhere } from "@/modules/calls/service";
+import type { BookingSource } from "@/lib/booking-source";
 
 /** Reading the CRM's read-only copy of Semble patients and bookings. */
 
@@ -163,6 +164,8 @@ export type BookingFilters = {
   clinician?: string;
   location?: string;
   patient?: string;
+  /** Booking Source (see src/lib/booking-source.ts). */
+  source?: BookingSource;
   q?: string;
   page: number;
 };
@@ -184,6 +187,7 @@ export function parseBookingFilters(sp: SP): BookingFilters {
     clinician: one(sp, "clinician")?.trim().slice(0, 200) || undefined,
     location: one(sp, "location")?.trim().slice(0, 200) || undefined,
     patient,
+    source: one(sp, "source") === "online" ? "online" : one(sp, "source") === "calendar" ? "calendar" : undefined,
     q: one(sp, "q")?.trim().slice(0, 100) || undefined,
     page: pageOf(sp),
   };
@@ -232,6 +236,14 @@ function bookingStateWhere(state: BookingState): SQL | undefined {
   }
 }
 
+/** Booking Source in SQL, the same rule as bookingSource() in src/lib/booking-source.ts. */
+function bookingSourceSql(): SQL {
+  const portal = getEnv().SEMBLE_PORTAL_CANCEL_NOTICE_HOURS;
+  return sql`(case when ${sembleBookings.onlineBookingPaymentStatus} is not null then 'online'
+    when ${sembleBookings.cancellationNoticeHours} is null then null
+    when ${sembleBookings.cancellationNoticeHours} = ${portal} then 'calendar' else 'online' end)`;
+}
+
 function bookingWhere(f: BookingFilters, timeZone: string, withState = true): SQL | undefined {
   const c: (SQL | undefined)[] = [];
   const { start, end } = bookingPeriodRange(f, timeZone);
@@ -241,6 +253,7 @@ function bookingWhere(f: BookingFilters, timeZone: string, withState = true): SQ
   if (f.clinician) c.push(eq(sembleBookings.doctorName, f.clinician));
   if (f.location) c.push(eq(sembleBookings.locationName, f.location));
   if (f.patient) c.push(eq(sembleBookings.patientSembleId, f.patient));
+  if (f.source) c.push(sql`${bookingSourceSql()} = ${f.source}`);
   if (f.q) {
     const like = `%${escapeLike(f.q)}%`;
     c.push(
@@ -283,6 +296,8 @@ export async function listBookings(f: BookingFilters, timeZone: string) {
         appointmentDurationMin: sembleBookings.appointmentDurationMin,
         reference: sembleBookings.reference,
         billed: sembleBookings.billed,
+        onlineBookingPaymentStatus: sembleBookings.onlineBookingPaymentStatus,
+        cancellationNoticeHours: sembleBookings.cancellationNoticeHours,
         patientSembleId: sembleBookings.patientSembleId,
         patientName: sql<string | null>`coalesce(${semblePatients.fullName}, ${sembleBookings.patientName})`,
         patientPhones: semblePatients.phones,
@@ -348,6 +363,8 @@ const bookingSummaryFields = {
   appointmentTitle: sembleBookings.appointmentTitle,
   appointmentDurationMin: sembleBookings.appointmentDurationMin,
   reference: sembleBookings.reference,
+  onlineBookingPaymentStatus: sembleBookings.onlineBookingPaymentStatus,
+  cancellationNoticeHours: sembleBookings.cancellationNoticeHours,
 };
 
 /**

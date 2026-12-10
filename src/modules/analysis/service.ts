@@ -102,7 +102,8 @@ export async function listOpportunities(user: CurrentUser, opts: { min: number; 
       from call_analyses a
       join calls on calls.id = a.call_id
       left join call_booking_matches m on m.call_id = calls.id
-      left join leads l on l.phone_tail = right(regexp_replace(coalesce(case when calls.direction = 'inbound' then calls.from_number else calls.to_number end, ''), '[^0-9]', '', 'g'), 10)
+      -- calls.customer_key is the same last-10-digits number, kept by the database (no per-row regex).
+      left join leads l on l.phone_tail = calls.customer_key
         and l.stage not in ('won', 'lost')
       where ${where}
       order by calls.started_at desc

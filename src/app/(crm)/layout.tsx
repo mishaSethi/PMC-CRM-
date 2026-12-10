@@ -3,6 +3,7 @@ import { HeaderActions, HeaderActionsSkeleton } from "@/components/layout/header
 import { NavigationLoader } from "@/components/layout/navigation-loader";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
+import { ClickToCallSetup } from "@/components/calls/click-to-call-setup";
 
 export default function CrmLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -20,6 +21,10 @@ export default function CrmLayout({ children }: { children: React.ReactNode }) {
         {/* Spinner in the centre of the page while moving between pages or applying filters. */}
         <Suspense fallback={null}>
           <NavigationLoader />
+        </Suspense>
+        {/* "Call this number?" popup for every phone number in the CRM. */}
+        <Suspense fallback={null}>
+          <ClickToCallSetup />
         </Suspense>
       </div>
     </div>

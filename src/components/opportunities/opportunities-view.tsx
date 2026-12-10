@@ -11,6 +11,7 @@ import type { CurrentUser } from "@/lib/auth/dal";
 import { formatDateTime } from "@/lib/format";
 import { NOT_BOOKED_REASONS } from "@/modules/analysis/contract";
 import { listOpportunities } from "@/modules/analysis/service";
+import { PhoneNumber } from "@/components/calls/click-to-call";
 
 /**
  * Missed opportunities: answered calls that did not lead to a confirmed
@@ -109,7 +110,7 @@ export async function OpportunitiesView({ user, basePath, min, max, sp, timeZone
                       {o.direction === "inbound" ? <ArrowDownLeft className="size-4 text-brand-600" aria-label="Incoming" /> : <ArrowUpRight className="size-4 text-sky-600" aria-label="Outgoing" />}
                       {formatDateTime(o.started_at, timeZone)}
                     </p>
-                    <p className="mt-0.5 font-medium tabular-nums text-slate-900">{number ?? "—"}</p>
+                    <p className="mt-0.5 font-medium tabular-nums text-slate-900">{number ? <PhoneNumber number={number} label={number} className="font-medium" /> : "—"}</p>
                     <p className="text-xs text-slate-500">{[o.xelion_user_name, o.phone_line_name].filter(Boolean).join(" · ")}</p>
                   </div>
                   <div className="min-w-0 text-sm">

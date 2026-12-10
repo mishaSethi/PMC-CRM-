@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_DIAL_TEMPLATE, validDialTemplate } from "@/lib/dial";
 
 /**
  * Server-side environment configuration, validated with Zod.
@@ -92,6 +93,22 @@ const envSchema = z.object({
     .default("https://open.semble.io/graphql"),
   // API token from Semble (Settings → Integrations → API). Give it a view-only role in Semble.
   SEMBLE_API_TOKEN: optionalSecret,
+  // Web address of one patient's profile in Semble, with {id} where the Patient ID goes.
+  // Default from Semble's help centre (help.semble.io/cancellation-email-and-sms-templates):
+  // "app.semble.io/patient/PATIENTID/summary" opens the patient's Summary page.
+  // Click-to-call: the link that opens the calling app (Xelion) with a number filled in.
+  // {number} = +447700900123, {national} = 07700900123, {digits} = 447700900123.
+  // Default: the standard phone link (tel:), handled by the computer's calling app. "off" = no link.
+  CLICK_TO_CALL_URL: optionalText
+    .transform((v) => v ?? DEFAULT_DIAL_TEMPLATE)
+    .refine(validDialTemplate, "CLICK_TO_CALL_URL must be a tel:, callto:, sip: or https: link containing {number}, {national} or {digits}, or \"off\""),
+  // Booking Source: the patient portal cancellation notice (hours) set in Semble. A booking whose
+  // notice differs from it was created by an Online Booking configuration (see src/lib/booking-source.ts).
+  SEMBLE_PORTAL_CANCEL_NOTICE_HOURS: z.coerce.number().int().min(0).max(8760).default(48),
+  SEMBLE_PATIENT_URL: optionalText.transform((v) => v ?? "https://app.semble.io/patient/{id}/summary").refine(
+    (v) => v === undefined || (/^https:\/\/[^/\s]+\/\S*$/.test(v) && v.split("{id}").length === 2),
+    "SEMBLE_PATIENT_URL must be an https:// address containing {id} once",
+  ),
   // How often the worker asks Semble for new or changed patients and bookings.
   SEMBLE_POLL_INTERVAL_SECONDS: z.coerce.number().int().min(60).max(86400).default(300),
   // Historical booking import: bookings starting from this date …

@@ -41,6 +41,10 @@
   /* Dashboard chart lines (validated for colour-blind separation and contrast). */
   --chart-incoming: #2d5de0;
   --chart-missed: #e2702a;
+  /* Keywords → Services rings: offered vs not offered (the same validated pair), drawn on the card surface. */
+  --chart-service: var(--chart-incoming);
+  --chart-negative: var(--chart-missed);
+  --chart-surface: #ffffff;
 }
 
 body {
@@ -60,6 +64,9 @@ body {
   /* Dashboard chart lines on the dark surface (validated separately). */
   --chart-incoming: #6f8ff2;
   --chart-missed: #e8783a;
+  --chart-service: var(--chart-incoming);
+  --chart-negative: var(--chart-missed);
+  --chart-surface: var(--surface);
 
   --color-slate-50: #1a2030;
   --color-slate-100: #212839;

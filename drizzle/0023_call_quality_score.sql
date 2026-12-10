@@ -1,0 +1,1 @@
+ALTER TABLE "call_coaching" ADD COLUMN "quality_score" integer;

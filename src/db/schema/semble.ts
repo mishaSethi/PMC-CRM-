@@ -84,6 +84,15 @@ export const sembleBookings = pgTable(
     billed: boolean(),
     sembleCreatedAt: timestamp({ withTimezone: true }),
     sembleUpdatedAt: timestamp({ withTimezone: true }),
+    /**
+     * Semble's onlineBookingPaymentStatus ("the payment status for online
+     * bookings") and patientPortalCancellationNoticeHours ("the cancellation
+     * notice of the Online Booking configuration that created the booking,
+     * otherwise the patient portal setting"), as Semble sends them. Together they
+     * show the booking source (see src/lib/booking-source.ts). Null = not read yet.
+     */
+    onlineBookingPaymentStatus: text(),
+    cancellationNoticeHours: integer(),
     lastSyncedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
     ...timestamps,
   },

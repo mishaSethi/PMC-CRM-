@@ -5,6 +5,7 @@ import { AccessDenied, SettingsPanelSkeleton, SettingsPanel } from "@/components
 import { can, requireUser } from "@/lib/auth/dal";
 import { formatDateTime } from "@/lib/format";
 import { ukNumber } from "@/lib/phone";
+import { pathWith, tokensFor } from "@/modules/search-tokens/service";
 import { getSettings } from "@/modules/settings/service";
 import { listClinicNumbers, listCrmUsers, listPhoneLines, listXelionUsers } from "@/modules/xelion-directory/service";
 import { LinkXelionUserForm } from "./link-form";
@@ -54,6 +55,9 @@ async function Directory() {
     getSettings(),
   ]);
   const tz = settings["general.timezone"];
+  // Names and numbers open their calls, searched by code so they are not in the URL.
+  const codes = await tokensFor(user.id, [...xelionUsers.map((u) => u.name), ...numbers.map((c) => c.number)]);
+  const callsFor = (text: string | null) => pathWith("/calls/analysis", { period: "all", s: codes.get((text ?? "").trim().slice(0, 100)) });
 
   return (
     <div className="space-y-6">
@@ -65,7 +69,7 @@ async function Directory() {
           {xelionUsers.map((u) => (
             <tr key={u.ref} className="align-top">
               <td className="px-6 py-3">
-                <Link href={`/leads?period=all&q=${encodeURIComponent(u.name ?? "")}`} className="font-medium text-slate-900 hover:text-brand-700">
+                <Link href={callsFor(u.name)} className="font-medium text-slate-900 hover:text-brand-700">
                   {u.name ?? <span className="text-slate-500">(no name in Xelion)</span>}
                 </Link>
               </td>
@@ -116,7 +120,7 @@ async function Directory() {
           {numbers.map((c) => (
             <tr key={c.number}>
               <td className="px-6 py-3">
-                <Link href={`/leads?period=all&q=${encodeURIComponent(c.number)}`} className="font-medium tabular-nums text-slate-900 hover:text-brand-700" title={c.number}>
+                <Link href={callsFor(c.number)} className="font-medium tabular-nums text-slate-900 hover:text-brand-700" title={c.number}>
                   {ukNumber(c.number)}
                 </Link>
               </td>

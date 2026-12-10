@@ -9,6 +9,7 @@ import { moveLeadAction } from "@/modules/leads/actions";
 import type { StageKey } from "@/modules/leads/service";
 import { LostReasonDialog } from "./lost-reason-dialog";
 import { ScoreBadge } from "./score-badge";
+import { PhoneNumber } from "@/components/calls/click-to-call";
 
 export type BoardCard = {
   id: string;
@@ -140,7 +141,9 @@ export function LeadBoard({ columns, canEdit, listBase }: { columns: BoardColumn
                     </Link>
                     <ScoreBadge score={c.score} summary={c.aiSummary} />
                   </div>
-                  {c.title !== c.phone && <p className="text-xs tabular-nums text-slate-500">{c.phone}</p>}
+                  <p className="text-xs">
+                    <PhoneNumber number={c.phone} label={c.phone} />
+                  </p>
                   {c.confirmed && <p className="text-[11px] font-medium text-emerald-700">✓ Semble patient</p>}
                   <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
                     {c.service && (

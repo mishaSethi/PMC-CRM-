@@ -5,7 +5,10 @@ import type { CurrentUser } from "@/lib/auth/dal";
 import type { Scope } from "@/lib/rbac/permissions";
 import { BOOKING_WINDOW_DAYS, getCallAnalysis } from "@/modules/calls/analysis";
 import { periodLabel, periodParams, periodRange, type CallFilters } from "@/modules/calls/service";
+import { QUALITY_HELP } from "@/components/coaching/quality";
+import { coachingScope } from "@/modules/coaching/service";
 import { CallsByDay } from "./calls-by-day";
+import { StaffMemberDialog } from "./staff-member-dialog";
 import { CallsOutcomeDonut, type DonutSlice } from "./calls-outcome-donut";
 import { CallsTimelineChart } from "./calls-timeline-chart";
 
@@ -59,12 +62,34 @@ const td = "px-3 py-2 tabular-nums";
  * tiles, calls over time, incoming calls by result, and tables by clinic line
  * and by staff member. Follows the filters above it.
  */
-export async function CallsAnalysis({ user, scope, filters, timeZone }: { user: CurrentUser; scope: Scope; filters: CallFilters; timeZone: string }) {
+export async function CallsAnalysis({
+  user,
+  scope,
+  filters,
+  timeZone,
+  openMember,
+  memberHref,
+  callHref,
+}: {
+  user: CurrentUser;
+  scope: Scope;
+  filters: CallFilters;
+  timeZone: string;
+  /** Xelion user whose details popup is open (?member=). */
+  openMember?: string;
+  /** Opens (or, with undefined, closes) a staff member's details, keeping the filters. */
+  memberHref: (ref: string | undefined) => string;
+  callHref: (id: string) => string;
+}) {
   // The page number only affects the call list below, so it is left out of the cache key.
-  const f: Omit<CallFilters, "page"> = { period: filters.period, from: filters.from, to: filters.to, direction: filters.direction, outcome: filters.outcome, recording: filters.recording, line: filters.line, q: filters.q };
+  const f: Omit<CallFilters, "page"> = { period: filters.period, from: filters.from, to: filters.to, direction: filters.direction, outcome: filters.outcome, recording: filters.recording, line: filters.line, source: filters.source, q: filters.q };
   const { start, end } = periodRange(f, timeZone);
   const a = await getCallAnalysis(user.id, scope, f, start, timeZone, end);
   const k = a.kpi;
+  // Quality scores come from staff coaching: shown only when the user's coaching access covers the same calls.
+  const coaching = coachingScope(user);
+  const rank = { own: 1, team: 2, all: 3 } as const;
+  const showQuality = coaching !== null && rank[coaching] >= rank[scope];
   const periodQuery = new URLSearchParams(Object.entries(periodParams(filters)).filter((e): e is [string, string] => Boolean(e[1]))).toString();
   const missedHref = `/calls/missed?${periodQuery}`;
 
@@ -84,7 +109,13 @@ export async function CallsAnalysis({ user, scope, filters, timeZone }: { user: 
         <Kpi label="Booked calls" value={fmt(k.booked)} note={`Booking in Semble within ${BOOKING_WINDOW_DAYS} days`} />
         <Kpi label="Conversion rate" value={rate(k.booked, k.incoming)} note="Booked ÷ incoming calls" />
         <Kpi label="Missed, no booking" value={fmt(k.missedNotBooked)} note={`${fmt(k.missed)} missed in total`} href={missedHref} />
-        <Kpi label="Quality score" awaiting note="Needs AI call analysis" />
+        {!showQuality ? (
+          <Kpi label="Quality score" awaiting note="Needs access to staff coaching" />
+        ) : k.quality === null ? (
+          <Kpi label="Quality score" awaiting note="No calls scored by the AI yet" />
+        ) : (
+          <Kpi label="Quality score" value={`${k.quality}%`} note={`Average of ${fmt(k.qualityScored)} calls scored by the AI`} href="/staff/coaching" />
+        )}
       </section>
 
       {/* Charts */}
@@ -146,7 +177,7 @@ export async function CallsAnalysis({ user, scope, filters, timeZone }: { user: 
           )}
         </Card>
 
-        <Card title="By staff member" note="Conversion = booked ÷ answered">
+        <Card title="By staff member" note="Click a name for details · Conversion = booked ÷ answered">
           {a.staff.length === 0 ? (
             <p className="py-6 text-center text-sm text-slate-500">No calls handled by staff in this period.</p>
           ) : (
@@ -164,9 +195,11 @@ export async function CallsAnalysis({ user, scope, filters, timeZone }: { user: 
                 <tbody className="divide-y divide-slate-100 text-slate-700">
                   {a.staff.map((s, i) => (
                     <tr key={s.ref} className="hover:bg-slate-50/60">
-                      <td className="py-2 pl-5 pr-3 font-medium text-slate-900">
-                        <span className="mr-1.5 text-xs tabular-nums text-slate-400">{i + 1}.</span>
-                        {s.name ?? <span className="text-slate-500">Xelion user {s.ref}</span>}
+                      <td className="py-2 pl-5 pr-3">
+                        <Link href={memberHref(s.ref)} scroll={false} className="font-medium text-slate-900 hover:text-brand-700 hover:underline" title="Show this staff member's details">
+                          <span className="mr-1.5 text-xs tabular-nums text-slate-400">{i + 1}.</span>
+                          {s.name ?? <span className="text-slate-500">Xelion user {s.ref}</span>}
+                        </Link>
                       </td>
                       <td className={clsx(td, "text-right")}>{fmt(s.answered)}</td>
                       <td className={clsx(td, "text-right")}>{fmt(s.booked)}</td>
@@ -183,8 +216,24 @@ export async function CallsAnalysis({ user, scope, filters, timeZone }: { user: 
 
       <p className="text-xs text-slate-500">
         A call counts as <strong className="font-medium text-slate-700">booked</strong> when Semble shows a booking created for a patient with the caller&apos;s phone number within{" "}
-        {BOOKING_WINDOW_DAYS} days after the call. Quality score and services will appear once AI call analysis is switched on.
+        {BOOKING_WINDOW_DAYS} days after the call.
+        {showQuality && <> {QUALITY_HELP} Scored by the AI on answered calls of 30 seconds or more with a transcript.</>}
       </p>
+
+      {openMember && (
+        <StaffMemberDialog
+          user={user}
+          row={a.staff.find((s) => s.ref === openMember)}
+          staffRef={openMember}
+          periodLabel={periodLabel(filters)}
+          start={start}
+          end={end}
+          showQuality={showQuality}
+          closeHref={memberHref(undefined)}
+          callHref={callHref}
+          timeZone={timeZone}
+        />
+      )}
     </div>
   );
 }

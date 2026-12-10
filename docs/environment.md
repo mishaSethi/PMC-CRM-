@@ -27,6 +27,9 @@ in `src/lib/env.ts` and refuses to start with a clear message if one is invalid.
 | `XELION_POLL_INTERVAL_SECONDS` | no | `120` | worker | How often the worker asks Xelion for new or changed calls (30–3600) |
 | `SEMBLE_API_TOKEN` | for Semble | – | app, semble-worker | Semble API token (sent as `x-token`). Give it a view-only role in Semble |
 | `SEMBLE_API_URL` | no | `https://open.semble.io/graphql` | app, semble-worker | Semble GraphQL endpoint (must be https) |
+| `CLICK_TO_CALL_URL` | no | `tel:{number}` | app | Click-to-call link that opens the calling app (Xelion) with the number filled in: `{number}` (+44…), `{national}` (07…) or `{digits}`. `off` turns the links off |
+| `SEMBLE_PORTAL_CANCEL_NOTICE_HOURS` | no | `48` | app | The patient portal cancellation notice set in Semble. Used for Booking Source: a booking with a different notice was created by Online Booking |
+| `SEMBLE_PATIENT_URL` | no | `https://app.semble.io/patient/{id}/summary` | app | Address of a patient's profile in Semble, `{id}` = Patient ID (format from Semble's help centre). Used by the "View Semble Profile" links |
 | `SEMBLE_POLL_INTERVAL_SECONDS` | no | `300` | semble-worker | How often changed patients and bookings are read (60–86400) |
 | `SEMBLE_BOOKINGS_FROM` | no | `2020-01-01` | semble-worker | Full import reads bookings starting from this date |
 | `SEMBLE_BOOKINGS_DAYS_AHEAD` | no | `365` | semble-worker | … and up to this many days in the future |

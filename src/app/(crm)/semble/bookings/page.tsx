@@ -25,8 +25,13 @@ import {
   type BookingFilters,
   type BookingState,
 } from "@/modules/semble/service";
+import { searchAction } from "@/modules/search-tokens/actions";
+import { resolveSearch } from "@/modules/search-tokens/service";
 import { getSettings } from "@/modules/settings/service";
 import { PageLoader } from "@/components/ui/page-loader";
+import { SembleProfileLink } from "@/components/semble/semble-profile-link";
+import { PhoneNumber } from "@/components/calls/click-to-call";
+import { BookingSourceBadge } from "@/components/semble/booking-source-badge";
 
 export const metadata: Metadata = { title: "Semble Bookings" };
 
@@ -46,7 +51,7 @@ export default function Page({ searchParams }: PageProps<"/semble/bookings">) {
 }
 
 /** The filter values as URL parameters (undefined = not set). */
-function params(f: BookingFilters, view?: string): Record<string, string | undefined> {
+function params(f: BookingFilters, s: string | undefined, view?: string): Record<string, string | undefined> {
   return {
     period: f.period,
     from: f.period === "custom" ? f.from : undefined,
@@ -54,8 +59,10 @@ function params(f: BookingFilters, view?: string): Record<string, string | undef
     state: f.state === "active" ? undefined : f.state,
     clinician: f.clinician,
     location: f.location,
+    source: f.source,
     patient: f.patient,
-    q: f.q,
+    // The search text itself is never in the URL, only its code.
+    s,
     page: String(f.page),
     view,
   };
@@ -73,7 +80,8 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
   // Cache Components: this section reads the current time (upcoming, today, …), so render it per request.
   await io();
   if (!can(user, "semble.read")) return <AccessDenied />;
-  const [sp, settings] = await Promise.all([searchParams, getSettings()]);
+  const [raw, settings] = await Promise.all([searchParams, getSettings()]);
+  const { sp, s } = await resolveSearch(user.id, "/semble/bookings", raw);
   const tz = settings["general.timezone"];
   const f = parseBookingFilters(sp);
   const view = (Array.isArray(sp.view) ? sp.view[0] : sp.view)?.slice(0, 100) || undefined;
@@ -84,7 +92,7 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
     f.patient ? patientName(f.patient) : null,
   ]);
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const current = params(f, view);
+  const current = params(f, s, view);
   const href = (changes: Record<string, string | number | undefined>) => withParams("/semble/bookings", current, changes);
 
   return (
@@ -119,7 +127,8 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
         ))}
       </div>
 
-      <form method="get" action="/semble/bookings" className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <form action={searchAction} className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <input type="hidden" name="_path" value="/semble/bookings" />
         {f.patient && <input type="hidden" name="patient" value={f.patient} />}
         <label className="min-w-56 flex-1">
           <span className="block text-xs font-medium text-slate-600">Search patient, appointment, reference</span>
@@ -175,6 +184,14 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
             ))}
           </select>
         </label>
+        <label>
+          <span className="block text-xs font-medium text-slate-600">Booking source</span>
+          <select name="source" defaultValue={f.source ?? ""} className={clsx(inputClass, "mt-1 max-w-40")}>
+            <option value="">All</option>
+            <option value="online">Online</option>
+            <option value="calendar">Calendar</option>
+          </select>
+        </label>
         <button type="submit" className={buttonClass("primary")}>
           Apply
         </button>
@@ -201,6 +218,9 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
                   <th className="px-4 py-3">Appointment</th>
                   <th className="px-4 py-3">Clinician</th>
                   <th className="px-4 py-3">Location</th>
+                  <th className="px-4 py-3" title="How the booking was made in Semble: Online (online booking) or Calendar (added by staff)">
+                    Booking source
+                  </th>
                   <th className="px-4 py-3">Status</th>
                 </tr>
               </thead>
@@ -217,6 +237,7 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
                               {b.patientName ?? "Unknown patient"}
                             </Link>
                             <PatientId id={b.patientSembleId} className="mt-0.5 flex max-w-60" />
+                            <SembleProfileLink patientId={b.patientSembleId} />
                           </>
                         ) : (
                           <span className="font-medium">{b.patientName ?? "—"}</span>
@@ -226,9 +247,7 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
                         {b.patientPhones && b.patientPhones.length > 0
                           ? b.patientPhones.map((ph, i) => (
                               <p key={i}>
-                                <a href={`tel:${ph.number.replace(/\s/g, "")}`} className="text-slate-700 hover:text-brand-700 hover:underline">
-                                  {ukNumber(ph.number)}
-                                </a>
+                                <PhoneNumber number={ph.number} label={ukNumber(ph.number)} />
                                 {ph.type && <span className="ml-1.5 text-xs text-slate-400">{ph.type}</span>}
                               </p>
                             ))
@@ -240,6 +259,9 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
                       </td>
                       <td className="px-4 py-3">{b.doctorName ?? "—"}</td>
                       <td className="px-4 py-3">{b.locationName ?? "—"}</td>
+                      <td className="px-4 py-3">
+                        <BookingSourceBadge booking={b} showUnknown />
+                      </td>
                       <td className="px-4 py-3">
                         <span className={clsx("whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset", s.className)}>{s.label}</span>
                         {b.deleted && b.cancellationReason && <p className="mt-1 text-xs text-slate-500">{b.cancellationReason}</p>}

@@ -4,7 +4,8 @@
  *   npm run worker:crm              (on this PC)
  *   docker compose up -d crm-worker (in Docker)
  *
- * Every minute:
+ * Every minute, and at once when new call data arrives (a transcript completed,
+ * calls imported, a booking matched – see listenForWork):
  *   1. Leads: creates a lead for each new missed call, moves leads forward
  *      (call-back attempted / contacted / won by a Semble booking) and fills in
  *      names from Semble or the AI analysis. Local tables only.
@@ -14,8 +15,14 @@
  *      in Settings → Grok, or while it is paused there.
  *   3. Competitors: asks Grok which other clinics were named on each new
  *      transcribed call (Keywords → Competitors). Same switch and approval.
+ *   3b. Services: which services each new transcribed call discussed, offered or
+ *      not (Keywords → Services). Same switch and approval.
+ *   4. Booking details said on calls (Semble → Call vs Booking).
+ *   5. Staff coaching: coaching notes for each answered, transcribed call, then
+ *      an overall summary per staff member (Staff → Coaching).
  * Only one CRM worker runs at a time (PostgreSQL advisory lock).
  */
+import type { PoolClient } from "pg";
 import { closeDb, getPool } from "@/db/client";
 import { assertProcessorApproved, ProcessorNotApprovedError } from "@/integrations/processor-gate";
 import { XAI_PROCESSOR } from "@/integrations/xai/client";
@@ -30,7 +37,10 @@ import {
   writeAnalysisLog,
 } from "@/modules/analysis/analyse";
 import { callsNeedingCompetitorScan, competitorScanBacklog, scanCallForCompetitors } from "@/modules/competitors/detect";
+import { callsNeedingServiceScan, scanCallForServices, serviceScanBacklog } from "@/modules/keywords/detect";
+import { appointmentCheckBacklog, callsNeedingAppointmentCheck, checkCallAppointments } from "@/modules/appointments/extract";
 import { syncLeads } from "@/modules/leads/sync";
+import { callsNeedingCoaching, coachCall, coachingBacklog, staffNeedingSummary, summariseStaff } from "@/modules/coaching/coach";
 
 const INTERVAL_MS = 60_000;
 const BATCH = 12;
@@ -48,6 +58,50 @@ const sleep = (ms: number) =>
       resolve();
     };
   });
+
+/**
+ * New call data wakes the worker at once instead of at its next one-minute
+ * round: the database sends a "crm_work" notification when a transcript is
+ * completed, calls are imported or a call is matched to a booking (migration
+ * 0021). A notification that arrives mid-round makes the next wait end at once.
+ */
+let workWaiting = false;
+let idleWake: (() => void) | null = null;
+const idle = (ms: number) =>
+  workWaiting
+    ? Promise.resolve(void (workWaiting = false))
+    : new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(t);
+          idleWake = null;
+          wake = null;
+          resolve();
+        };
+        const t = setTimeout(done, ms);
+        idleWake = done;
+        wake = done; // SIGTERM ends the wait too
+      });
+let listener: PoolClient | null = null;
+async function listenForWork() {
+  if (listener || stopping) return;
+  try {
+    const client = await getPool().connect();
+    client.on("notification", () => {
+      workWaiting = !idleWake;
+      idleWake?.();
+    });
+    // A dropped connection is replaced on the next round; meanwhile the one-minute round still runs.
+    client.on("error", (err) => {
+      log(`notification listener lost: ${errorText(err)}`);
+      if (listener === client) listener = null;
+      client.release(err);
+    });
+    await client.query("LISTEN crm_work");
+    listener = client;
+  } catch (err) {
+    log(`could not listen for new call data (checking every minute instead): ${errorText(err)}`);
+  }
+}
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
@@ -149,7 +203,154 @@ async function aiStep(): Promise<boolean> {
   return ids.length === BATCH;
 }
 
+/** Appointment details said on calls, for Semble → Call vs Booking (see modules/appointments). */
+async function appointmentStep(): Promise<boolean> {
+  if (await aiBlocked()) return false;
+  const startedAt = new Date();
+  const ids = await callsNeedingAppointmentCheck(BATCH);
+  if (!ids.length) return false;
+  let checked = 0;
+  let found = 0;
+  let failed = 0;
+  let cost = 0;
+  const queue = [...ids];
+  let fatal: unknown = null;
+  await Promise.all(
+    Array.from({ length: CONCURRENCY }, async () => {
+      while (queue.length && !fatal && !stopping) {
+        const id = queue.shift()!;
+        try {
+          const r = await checkCallAppointments(id, { source: "worker" });
+          cost += r.costUsd;
+          if (r.status === "completed") {
+            checked++;
+            found += r.appointments;
+          } else failed++;
+        } catch (err) {
+          fatal ??= err;
+        }
+      }
+    }),
+  );
+  const backlog = await appointmentCheckBacklog();
+  await writeAnalysisLog({
+    kind: "appointments",
+    ok: !fatal && failed === 0,
+    startedAt,
+    analysed: checked,
+    failed,
+    costUsd: cost,
+    detail: `Booking details: checked ${checked} of ${ids.length} calls, ${found} appointment${found === 1 ? "" : "s"} found ($${cost.toFixed(3)}). ${backlog.toLocaleString("en-GB")} still waiting.`,
+  });
+  log(`appointments: ${checked} checked, ${found} found, ${failed} failed, ${backlog} waiting`);
+  if (fatal) throw fatal;
+  return ids.length === BATCH;
+}
+
+/** Staff coaching per call, then any staff summaries that are due (see modules/coaching). Returns true when more calls are waiting. */
+async function coachingStep(): Promise<boolean> {
+  if (await aiBlocked()) return false;
+  const startedAt = new Date();
+  const ids = await callsNeedingCoaching(BATCH);
+  let coached = 0;
+  let failed = 0;
+  let cost = 0;
+  const queue = [...ids];
+  let fatal: unknown = null;
+  await Promise.all(
+    Array.from({ length: CONCURRENCY }, async () => {
+      while (queue.length && !fatal && !stopping) {
+        const id = queue.shift()!;
+        try {
+          const r = await coachCall(id, { source: "worker" });
+          cost += r.costUsd;
+          if (r.status === "completed") coached++;
+          else failed++;
+        } catch (err) {
+          fatal ??= err;
+        }
+      }
+    }),
+  );
+  if (ids.length) {
+    const backlog = await coachingBacklog();
+    await writeAnalysisLog({
+      kind: "coaching",
+      ok: !fatal && failed === 0,
+      startedAt,
+      analysed: coached,
+      failed,
+      costUsd: cost,
+      detail: `Staff coaching: coached ${coached} of ${ids.length} calls (${cost.toFixed(3)}). ${backlog.toLocaleString("en-GB")} still waiting.`,
+    });
+    log(`coaching: ${coached} coached, ${failed} failed, ${backlog} waiting`);
+  }
+  if (fatal) throw fatal;
+  // Summaries only once the calls are caught up, so each is written from a full set of notes.
+  if (ids.length < BATCH && !stopping) {
+    for (const ref of await staffNeedingSummary(2)) {
+      const at = new Date();
+      const r = await summariseStaff(ref);
+      await writeAnalysisLog({
+        kind: "coaching",
+        ok: r.status === "completed",
+        startedAt: at,
+        analysed: r.status === "completed" ? 1 : 0,
+        failed: r.status === "failed" ? 1 : 0,
+        costUsd: r.costUsd,
+        detail: `Staff coaching summary (${r.calls} calls): ${r.status === "completed" ? "updated" : (r.error ?? "not done")}.`,
+      });
+      log(`coaching summary ${ref}: ${r.status}`);
+    }
+  }
+  return ids.length === BATCH;
+}
+
 /** Other clinics named on calls. Returns true when a full batch was checked (more may be waiting). */
+/** Keywords → Services: which services each newly transcribed call discussed (each call checked once). */
+async function serviceStep(): Promise<boolean> {
+  if (await aiBlocked()) return false;
+  const startedAt = new Date();
+  const ids = await callsNeedingServiceScan(BATCH);
+  if (!ids.length) return false;
+  let checked = 0;
+  let found = 0;
+  let failed = 0;
+  let cost = 0;
+  const queue = [...ids];
+  let fatal: unknown = null;
+  await Promise.all(
+    Array.from({ length: CONCURRENCY }, async () => {
+      while (queue.length && !fatal && !stopping) {
+        const id = queue.shift()!;
+        try {
+          const r = await scanCallForServices(id);
+          cost += r.costUsd;
+          if (r.status === "completed") {
+            checked++;
+            found += r.mentions;
+          } else failed++;
+        } catch (err) {
+          fatal ??= err;
+        }
+      }
+    }),
+  );
+  const backlog = await serviceScanBacklog();
+  await writeAnalysisLog({
+    kind: "services",
+    ok: !fatal && failed === 0,
+    startedAt,
+    analysed: checked,
+    failed,
+    costUsd: cost,
+    detail: `Services: checked ${checked} of ${ids.length} calls, ${found} service mention${found === 1 ? "" : "s"} ($${cost.toFixed(3)}). ${backlog.toLocaleString("en-GB")} still waiting.`,
+  });
+  log(`services: ${checked} checked, ${found} found, ${failed} failed, ${backlog} waiting`);
+  if (fatal) throw fatal;
+  return ids.length === BATCH;
+}
+
 async function competitorStep(): Promise<boolean> {
   if (await aiBlocked()) return false;
   const startedAt = new Date();
@@ -209,14 +410,20 @@ async function main() {
   while (!stopping) {
     const startedAt = new Date();
     try {
+      await listenForWork();
       await heartbeat("Updating leads");
       await leadsStep();
       const more = await aiStep();
       const moreCompetitors = await competitorStep();
+      const moreServices = await serviceStep();
+      const moreAppointments = await appointmentStep();
+      const moreCoaching = await coachingStep();
+      // Again, so names and details the AI found on this round reach Leads straight away.
+      await leadsStep();
       await pruneAnalysisLog();
       backoff = 0;
-      if (more || moreCompetitors) continue;
-      await sleep(INTERVAL_MS);
+      if (more || moreCompetitors || moreServices || moreAppointments || moreCoaching) continue;
+      await idle(INTERVAL_MS);
     } catch (err) {
       backoff = Math.min(backoff ? backoff * 2 : 60_000, MAX_BACKOFF_MS);
       const reason = errorText(err);
@@ -236,6 +443,11 @@ async function main() {
 
   await heartbeat("Stopped").catch(() => undefined);
   await writeAnalysisLog({ kind: "worker", startedAt: new Date(), detail: "CRM worker stopped" }).catch(() => undefined);
+  if (listener) {
+    await listener.query("UNLISTEN crm_work").catch(() => undefined);
+    listener.release();
+    listener = null;
+  }
   await lockClient.query("select pg_advisory_unlock($1)", [LOCK_KEY]).catch(() => undefined);
   lockClient.release();
   await closeDb();

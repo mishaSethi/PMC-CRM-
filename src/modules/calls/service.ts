@@ -1,11 +1,13 @@
 import "server-only";
 
-import { and, count, desc, eq, gte, ilike, inArray, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, gte, ilike, inArray, lt, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { cacheLife } from "next/cache";
 import { getDb } from "@/db/client";
 import { callAnalyses, callBookingMatches, calls, sembleBookings, teamMembers } from "@/db/schema";
 import type { CurrentUser } from "@/lib/auth/dal";
+import { BOOKING_SOURCES, type BookingSource } from "@/lib/booking-source";
 import { addDays, formatDayRange, parseDay, startOfDayIn, todayIn } from "@/lib/dates";
+import { getEnv } from "@/lib/env";
 import { MAX_PATIENTS_PER_NUMBER } from "@/modules/booking-match/verify";
 import { resolveScope, type Scope } from "@/lib/rbac/permissions";
 import { CALLBACK_STATUSES, callbackWhere, missedCallbackStats, type CallbackStatus } from "./callbacks";
@@ -33,6 +35,8 @@ export type CallFilters = {
   recording?: boolean;
   /** Phone line (location) name, e.g. "London". */
   line?: string;
+  /** Booking Source of the Semble booking linked to the call (Online / Calendar). */
+  source?: BookingSource;
   /** Matches caller/receiver number or name, or the Xelion user. */
   q?: string;
   /** Missed calls only: what happened after the miss (see modules/calls/callbacks). */
@@ -70,6 +74,18 @@ function tileWhere(tile: Tile): SQL {
     case "booked":
       return sql`exists (select 1 from ${callBookingMatches} m where m.call_id = ${calls.id})`;
   }
+}
+
+/**
+ * Calls whose linked Semble booking has this Booking Source: the same rule as
+ * bookingSource() in src/lib/booking-source.ts (and the Semble Bookings filter).
+ */
+function bookingSourceWhere(source: BookingSource): SQL {
+  const portal = getEnv().SEMBLE_PORTAL_CANCEL_NOTICE_HOURS;
+  return sql`exists (select 1 from call_booking_matches m join semble_bookings b on b.semble_id = m.booking_semble_id
+    where m.call_id = ${calls.id} and (case when b.online_booking_payment_status is not null then 'online'
+      when b.cancellation_notice_hours is null then null
+      when b.cancellation_notice_hours = ${portal} then 'calendar' else 'online' end) = ${source})`;
 }
 
 export const PAGE_SIZE = 50;
@@ -136,7 +152,7 @@ function escapeLike(v: string): string {
   return v.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
 
-function filterWhere(user: CurrentUser, scope: Scope, f: Omit<CallFilters, "page">, timeZone: string, withOutcome = true): SQL | undefined {
+export function filterWhere(user: CurrentUser, scope: Scope, f: Omit<CallFilters, "page">, timeZone: string, withOutcome = true): SQL | undefined {
   const { start, end } = periodRange(f, timeZone);
   return filterWhereFrom(user, scope, f, start, withOutcome, end);
 }
@@ -161,6 +177,7 @@ export function filterWhereFrom(
   // A pressed summary tile narrows the list only, so the tiles keep showing every figure.
   if (withOutcome && f.tile) conditions.push(tileWhere(f.tile));
   if (f.line) conditions.push(eq(calls.phoneLineName, f.line));
+  if (f.source) conditions.push(bookingSourceWhere(f.source));
   const q = f.q?.trim();
   if (q) {
     const like = `%${escapeLike(q)}%`;
@@ -184,7 +201,26 @@ export async function listCalls(user: CurrentUser, scope: Scope, f: CallFilters,
   const where = filterWhere(user, scope, f, timeZone);
   const db = getDb();
   const [rows, [{ total }]] = await Promise.all([
-    db
+    // The page's calls are picked first from the calls table alone (read in order from
+    // calls_started_at_idx), and the booking/analysis details joined to those calls only.
+    // Joining first and then skipping to a deep page joined every call: ~0.9 s at page 500, now ~70 ms.
+    callRowsFor(
+      db
+        .select({ id: calls.id })
+        .from(calls)
+        .where(where)
+        .orderBy(desc(calls.startedAt), desc(calls.id))
+        .limit(f.size ?? PAGE_SIZE)
+        .offset((f.page - 1) * (f.size ?? PAGE_SIZE)),
+    ),
+    db.select({ total: count() }).from(calls).where(where),
+  ]);
+  return { rows, total };
+}
+
+/** The call list's columns (booking, transcript, AI analysis) for the given calls, newest first. */
+export function callRowsFor(ids: SQLWrapper | string[]) {
+  return getDb()
       .select({
         id: calls.id,
         startedAt: calls.startedAt,
@@ -195,6 +231,9 @@ export async function listCalls(user: CurrentUser, scope: Scope, f: CallFilters,
         toNumber: calls.toNumber,
         toName: calls.toName,
         durationSec: calls.durationSec,
+        /** With startedAt, gives the caller's waiting time (lib/call-wait). */
+        answeredAt: calls.answeredAt,
+        endedAt: calls.endedAt,
         xelionUserName: calls.xelionUserName,
         phoneLineName: calls.phoneLineName,
         recordingAvailable: calls.recordingAvailable,
@@ -204,6 +243,9 @@ export async function listCalls(user: CurrentUser, scope: Scope, f: CallFilters,
           startsAt: callBookingMatches.bookingStartsAt,
           appointment: sembleBookings.appointmentTitle,
           location: sembleBookings.locationName,
+          price: sembleBookings.appointmentPrice,
+          onlineBookingPaymentStatus: sembleBookings.onlineBookingPaymentStatus,
+          cancellationNoticeHours: sembleBookings.cancellationNoticeHours,
         },
         bookingConfirmed: sql<boolean>`${callBookingMatches.callId} is not null`,
         /** "completed" when the call has a transcript (see modules/transcripts). */
@@ -230,16 +272,11 @@ export async function listCalls(user: CurrentUser, scope: Scope, f: CallFilters,
       .leftJoin(callBookingMatches, eq(callBookingMatches.callId, calls.id))
       .leftJoin(callAnalyses, and(eq(callAnalyses.callId, calls.id), eq(callAnalyses.status, "completed")))
       .leftJoin(sembleBookings, eq(sembleBookings.sembleId, callBookingMatches.bookingSembleId))
-      .where(where)
-      .orderBy(desc(calls.startedAt), desc(calls.id))
-      .limit(f.size ?? PAGE_SIZE)
-      .offset((f.page - 1) * (f.size ?? PAGE_SIZE)),
-    db.select({ total: count() }).from(calls).where(where),
-  ]);
-  return { rows, total };
+      .where(Array.isArray(ids) ? (ids.length ? inArray(calls.id, ids) : sql`false`) : inArray(calls.id, ids))
+      .orderBy(desc(calls.startedAt), desc(calls.id));
 }
 
-export type CallRow = Awaited<ReturnType<typeof listCalls>>["rows"][number];
+export type CallRow = Awaited<ReturnType<typeof callRowsFor>>[number];
 
 /** Counts for the summary tiles. The outcome filter is ignored so all tiles stay meaningful. */
 export async function callStats(user: CurrentUser, scope: Scope, f: Omit<CallFilters, "page">, timeZone: string) {
@@ -310,6 +347,8 @@ export async function getCallDetailForUser(user: CurrentUser, id: string) {
       toNumber: calls.toNumber,
       toName: calls.toName,
       durationSec: calls.durationSec,
+      answeredAt: calls.answeredAt,
+      endedAt: calls.endedAt,
       xelionUserName: calls.xelionUserName,
       phoneLineName: calls.phoneLineName,
       recordingAvailable: calls.recordingAvailable,
@@ -336,6 +375,7 @@ export function parseCallFilters(sp: Record<string, string | string[] | undefine
   const outcome = one("outcome");
   const recording = one("recording");
   const callback = one("callback");
+  const source = one("source");
   const show = one("show");
   const page = Number(one("page"));
   const size = Number(one("size"));
@@ -351,6 +391,7 @@ export function parseCallFilters(sp: Record<string, string | string[] | undefine
     outcome: outcome && outcome in OUTCOMES ? (outcome as Outcome) : defaults.outcome,
     recording: recording === "yes" ? true : recording === "no" ? false : defaults.recording,
     line: one("line")?.slice(0, 100) || undefined,
+    source: source && source in BOOKING_SOURCES ? (source as BookingSource) : undefined,
     q: one("q")?.slice(0, 100) || undefined,
     callback: callback && callback in CALLBACK_STATUSES ? (callback as CallbackStatus) : undefined,
     tile: show && show in TILES ? (show as Tile) : undefined,

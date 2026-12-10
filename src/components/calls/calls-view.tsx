@@ -8,7 +8,8 @@ import { AutoRefresh } from "@/components/ui/auto-refresh";
 import { inputClass, buttonClass } from "@/components/ui/styles";
 import { can, type CurrentUser } from "@/lib/auth/dal";
 import { startOfMonth, startOfWeek, todayIn } from "@/lib/dates";
-import { formatDateTime } from "@/lib/format";
+import type { WaitBenchmarks, WaitCall } from "@/lib/call-wait";
+import { formatDateTime, formatGbp } from "@/lib/format";
 import {
   callStats,
   listCalls,
@@ -24,6 +25,7 @@ import {
   TILES,
   type CallFilters,
   type CallPatient,
+  type CallRow,
   type PatientMatch,
   type Tile,
 } from "@/modules/calls/service";
@@ -32,11 +34,25 @@ import type { Scope } from "@/lib/rbac/permissions";
 import { HoverCard } from "@/components/ui/hover-card";
 import { ScoreBadge } from "@/components/leads/score-badge";
 import { BOOKING_STATUS, callBookingStatus, NOT_BOOKED_REASONS } from "@/modules/analysis/contract";
+import { searchAction } from "@/modules/search-tokens/actions";
+import { pathWith, tokensFor } from "@/modules/search-tokens/service";
 import { CallDialog } from "./call-dialog";
 import { CallsPager } from "./calls-pager";
+import { CallerHistoryDialog } from "./caller-history-dialog";
+import { listMissedCallers, type MissedGroup } from "@/modules/calls/missed-callers";
+import { WaitDetails } from "./wait-details";
+import { WaitingSummary, WaitingSummaryLoading } from "./waiting-summary";
+import { BookingCheckCell } from "@/components/appointments/booking-check-cell";
+import { compareCalls } from "@/modules/appointments/service";
+import { waitBenchmarks } from "@/modules/calls/waiting";
 import { CallbackBadge, CallbackDetails } from "./callback-log";
 import { DateRangePicker } from "./date-range-picker";
 import { RecordingPlayer } from "./recording-player";
+import { SembleProfileLink } from "@/components/semble/semble-profile-link";
+import { PhoneNumber } from "./click-to-call";
+import { BookingSourceBadge } from "@/components/semble/booking-source-badge";
+import { QUALITY_HELP, QualityChip } from "@/components/coaching/quality";
+import { qualityForCalls, type CallQuality } from "@/modules/coaching/service";
 
 const OUTCOME_STYLE: Record<string, string> = {
   answered: "bg-emerald-50 text-emerald-700 ring-emerald-200",
@@ -45,6 +61,12 @@ const OUTCOME_STYLE: Record<string, string> = {
   outbound: "bg-sky-50 text-sky-700 ring-sky-200",
   unknown: "bg-slate-50 text-slate-600 ring-slate-200",
 };
+
+/** Only the fields the waiting time popover needs (the whole row would be sent to the browser). */
+function waitCall(c: WaitCall): WaitCall {
+  const { id, direction, outcome, startedAt, answeredAt, endedAt, durationSec, xelionUserName, phoneLineName } = c;
+  return { id, direction, outcome, startedAt, answeredAt, endedAt, durationSec, xelionUserName, phoneLineName };
+}
 
 function duration(sec: number | null): string {
   if (sec === null) return "—";
@@ -75,11 +97,11 @@ function phone(n: string | null): string {
 }
 
 /** The clinic side of a call (To on incoming, From on outgoing) shows only the number: its name is the line or location. */
-function Party({ number, name }: { number: string | null; name: string | null }) {
+function Party({ number, name, callable = false }: { number: string | null; name: string | null; callable?: boolean }) {
   return (
     <div className="min-w-0">
-      <p className="font-medium tabular-nums text-slate-900" title={number ?? undefined}>
-        {phone(number)}
+      <p className="whitespace-nowrap font-medium tabular-nums text-slate-900" title={number ?? undefined}>
+        {callable ? <PhoneNumber number={number} label={phone(number)} className="font-medium" /> : phone(number)}
       </p>
       {name && name !== number && <p className="truncate text-xs text-slate-500">{name}</p>}
     </div>
@@ -137,27 +159,46 @@ type Props = {
   openPatient?: string;
   /** Call whose details (recording, transcript) are open in the popup (?call=). */
   openCall?: string;
+  /** Missed Calls: the number (last 10 digits) whose call history is open in the popup. The URL carries one of the caller's call ids (?caller=), never the number. */
+  openCaller?: string;
+  /** Code standing for the search text (?s=); the text itself is never put in a URL. */
+  search?: string;
   /** Call Analysis page: show the filters and analysis only, without the call list below. */
   hideList?: boolean;
 };
 
-export async function CallsView({ user, scope, filters, timeZone, basePath, fixedOutcome, insights, showBooking, openPatient, openCall, hideList }: Props) {
+export async function CallsView({ user, scope, filters, timeZone, basePath, fixedOutcome, insights, showBooking, openPatient, openCall, openCaller, hideList, search }: Props) {
   const missedPage = fixedOutcome === "missed";
-  const [stats, missed, { rows, total }, lines] = await Promise.all([
+  const [stats, missed, list, lines, waitUsual] = await Promise.all([
     insights || missedPage ? null : callStats(user, scope, filters, timeZone),
     missedPage ? missedStats(user, scope, filters, timeZone) : null,
-    hideList ? { rows: [], total: 0 } : listCalls(user, scope, filters, timeZone),
+    // Missed Calls: one row per caller, repeated misses from the same number grouped (modules/calls/missed-callers).
+    hideList ? { rows: [], total: 0 } : missedPage ? listMissedCallers(user, scope, filters, timeZone) : listCalls(user, scope, filters, timeZone),
     listPhoneLineNames(),
+    // The usual wait per location, to compare each call's waiting time with (waiting time details).
+    hideList ? ({} as WaitBenchmarks) : waitBenchmarks(user, scope, timeZone),
   ]);
+  const { rows, total } = list;
   // Missed Calls: what happened after each miss (callbacks, the caller ringing again).
   const threads = missedPage ? await callbackThreads(rows.map((r) => r.id)) : new Map<string, CallbackThread>();
+  // Missed Calls: each row is the newest missed call of its caller; the group holds the count and every attempt.
+  const groups = (list as { groups?: Map<string, MissedGroup> }).groups ?? null;
+  const missedCalls = (list as { missedCalls?: number }).missedCalls ?? total;
   const size = filters.size ?? PAGE_SIZE;
   const pages = Math.max(1, Math.ceil(total / size));
   // Semble patient details are shown only to users allowed to see Semble data.
   const showPatients = Boolean(showBooking && can(user, "semble.read"));
-  const patients = showPatients ? await semblePatientsForCalls(rows) : new Map<string, CallPatient[]>();
+  const [patients, bookingChecks] = showPatients
+    ? await Promise.all([semblePatientsForCalls(rows), compareCalls(rows, timeZone)])
+    : [new Map<string, CallPatient[]>(), null];
+  // Call quality (AI coaching: the clinic's five checks), for users allowed to see coaching. Not on Missed Calls.
+  const quality = missedPage ? null : await qualityForCalls(user, rows.map((r) => r.id));
   // Missed Calls: the Semble patient(s) with the caller's number, or "Patient Not Found".
   const missedPatients = missedPage && can(user, "semble.read") ? await semblePatientMatches(rows) : null;
+  // "N patients share this number" links search Semble by the number: by code, never with the number in the URL.
+  const numberSearches = missedPatients
+    ? await tokensFor(user.id, [...missedPatients.values()].map((m) => (m.status === "several" ? m.number : null)))
+    : new Map<string, string>();
 
   const query = (extra: Partial<Record<string, string | number | undefined>>) => {
     const p = new URLSearchParams();
@@ -167,7 +208,8 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
       outcome: fixedOutcome ? undefined : filters.outcome,
       recording: filters.recording === undefined ? undefined : filters.recording ? "yes" : "no",
       line: filters.line,
-      q: filters.q,
+      source: filters.source,
+      s: search,
       callback: missedPage ? filters.callback : undefined,
       show: missedPage ? undefined : filters.tile,
       size: size === PAGE_SIZE ? undefined : size,
@@ -178,6 +220,14 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
   };
   // Summary tiles filter the list below; pressing the highlighted tile again shows every call.
   const tileHref = (tile: Tile | undefined) => query({ show: tile === filters.tile ? undefined : tile }) + "#calls";
+  // The Missed tile opens the Missed Calls page (callbacks, grouped callers) for the same period, line, source and search.
+  const missedPageHref = (() => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries({ ...periodParams(filters), line: filters.line, source: filters.source, s: search }))
+      if (v !== undefined && v !== "") p.set(k, String(v));
+    const qs = p.toString();
+    return qs ? `/calls/missed?${qs}` : "/calls/missed";
+  })();
   // Quick period buttons above the figures: Today / This week / This month / Last 30 days.
   const today = todayIn(timeZone);
   const isRange = (from: string) => filters.period === "custom" && filters.from === from && filters.to === today;
@@ -192,6 +242,8 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
   const patientHref = (id: string | undefined) => query({ page: filters.page > 1 ? filters.page : undefined, patient: id });
   /** Opens (or closes) the call details popup the same way. */
   const callHref = (id: string | undefined) => query({ page: filters.page > 1 ? filters.page : undefined, call: id });
+  /** Missed Calls: opens (or closes) the call history of a number. */
+  const callerHref = (callId: string | undefined) => query({ page: filters.page > 1 ? filters.page : undefined, caller: callId });
 
   return (
     <div className="space-y-6">
@@ -245,7 +297,7 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
           <Stat label="Incoming" value={stats.inbound} href={tileHref("incoming")} active={filters.tile === "incoming"} note="Show incoming calls" />
           <Stat label="Outgoing" value={stats.outbound} href={tileHref("outgoing")} active={filters.tile === "outgoing"} note="Show outgoing calls" />
           <Stat label="Answered" value={stats.answered} tone="emerald" href={tileHref("answered")} active={filters.tile === "answered"} note="Show incoming calls that were answered" />
-          <Stat label="Missed" value={stats.missed} tone="rose" href={tileHref("missed")} active={filters.tile === "missed"} note="Show incoming calls nobody answered" />
+          <Stat label="Missed" value={stats.missed} tone="rose" href={missedPageHref} note="Open Missed Calls: who to ring back, callbacks and repeat callers" />
           <Stat label="With recording" value={stats.withRecording} href={tileHref("recording")} active={filters.tile === "recording"} note="Show calls with a recording" />
           {showBooking && (
             <Stat label="Bookings" value={stats.booked} tone="brand" href={tileHref("booked")} active={filters.tile === "booked"} note="Show calls followed by a confirmed Semble booking" />
@@ -255,7 +307,8 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
       </div>
       )}
 
-      <form method="get" action={basePath} className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <form action={searchAction} className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <input type="hidden" name="_path" value={basePath} />
         <label className="min-w-56 flex-1">
           <span className="block text-xs font-medium text-slate-600">Search number or name</span>
           <input name="q" defaultValue={filters.q} placeholder="e.g. 07700 900123" className={clsx(inputClass, "mt-1")} />
@@ -317,6 +370,14 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
             <option value="no">Without recording</option>
           </select>
         </label>
+        <label>
+          <span className="block text-xs font-medium text-slate-600">Booking source</span>
+          <select name="source" defaultValue={filters.source ?? ""} className={clsx(inputClass, "mt-1")}>
+            <option value="">All</option>
+            <option value="online">Online</option>
+            <option value="calendar">Calendar</option>
+          </select>
+        </label>
         <button type="submit" className={buttonClass("primary")}>
           Apply
         </button>
@@ -325,10 +386,23 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
         </Link>
       </form>
 
+      {/* All Calls: caller waiting time for the same period and line (there is no separate Waiting Time page). */}
+      {basePath === "/calls" && !hideList && (
+        <Suspense fallback={<WaitingSummaryLoading />}>
+          <WaitingSummary user={user} scope={scope} filters={filters} timeZone={timeZone} benchmarks={waitUsual} callHref={(id) => callHref(id)} />
+        </Suspense>
+      )}
+
       {insights}
 
       {!hideList && (
       <section id="calls" className="scroll-mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        {groups && total > 0 && (
+          <p className="border-b border-slate-200 bg-slate-50/60 px-4 py-2.5 text-sm text-slate-600">
+            <strong className="font-semibold text-slate-900">{missedCalls.toLocaleString("en-GB")}</strong> missed {missedCalls === 1 ? "call" : "calls"} from{" "}
+            <strong className="font-semibold text-slate-900">{total.toLocaleString("en-GB")}</strong> {total === 1 ? "number" : "numbers"}. Repeated calls from the same number are shown once; click the number for its full call history.
+          </p>
+        )}
         {filters.tile && !missedPage && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-brand-50/60 px-4 py-2.5 text-sm">
             <span className="text-slate-700">
@@ -352,9 +426,10 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          // The list scrolls inside its own box (screen height) so the column headings stay pinned at its top.
+          <div className="max-h-[calc(100dvh-7rem)] overflow-auto overscroll-contain">
             <table className="min-w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 shadow-[0_1px_0_var(--color-slate-200)]">
                 <tr>
                   <th className="px-4 py-3">Date &amp; time</th>
                   <th className="px-4 py-3">From</th>
@@ -368,10 +443,33 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                   {showBooking && <th className="px-4 py-3" title="As said on the call (from the AI analysis of the transcript)">Date of birth</th>}
                   <th className="px-4 py-3">Result</th>
                   {missedPage && <th className="px-4 py-3">Callback</th>}
-                  <th className="px-4 py-3">Duration</th>
+                  <th className="px-4 py-3" title="Incoming calls: seconds from the call reaching the clinic's phone system until a staff member picked up. Missed calls: how long the caller waited before the call ended unanswered.">
+                    Waiting time
+                  </th>
+                  <th className="px-4 py-3" title="Talk time, from pick-up to hang-up">Duration</th>
                   <th className="px-4 py-3">Handled by</th>
+                  {quality && (
+                    <th className="px-4 py-3" title={QUALITY_HELP}>
+                      Quality
+                    </th>
+                  )}
                   <th className="px-4 py-3">Location</th>
                   {showBooking && <th className="px-4 py-3">Booking status</th>}
+                  {bookingChecks && (
+                    <th className="px-4 py-3" title="The appointment date and time said on the call next to the booking in Semble. Hover for the details, click to open the full comparison.">
+                      Call vs Semble
+                    </th>
+                  )}
+                  {showPatients && (
+                    <th className="px-4 py-3" title="How the booking linked to this call was made in Semble: Online (online booking) or Calendar (added by staff)">
+                      Booking source
+                    </th>
+                  )}
+                  {showPatients && (
+                    <th className="px-4 py-3" title="Price of the appointment booked after this call, as recorded in Semble">
+                      Appointment price
+                    </th>
+                  )}
                   {showPatients && <th className="px-4 py-3">Semble patient</th>}
                   {!fixedOutcome && <th className="px-4 py-3">AI opportunity</th>}
                   <th className="px-4 py-3">Recording</th>
@@ -390,17 +488,26 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                         )}
                         <span className="tabular-nums text-slate-700">{formatDateTime(c.startedAt, timeZone)}</span>
                       </div>
+                      {(groups?.get(c.id)?.count ?? 1) > 1 && (
+                        <p className="mt-0.5 pl-6 text-xs tabular-nums text-slate-500" title="The first missed call from this number in the period">
+                          First: {formatDateTime(groups!.get(c.id)!.firstAt, timeZone)}
+                        </p>
+                      )}
                     </td>
                     <td className="px-4 py-3">
-                      <Party number={c.fromNumber} name={c.direction === "outbound" ? null : c.fromName} />
+                      {groups?.get(c.id)?.callerKey ? (
+                        <MissedCaller c={c} group={groups.get(c.id)!} href={callerHref(c.id)} timeZone={timeZone} />
+                      ) : (
+                        <Party number={c.fromNumber} name={c.direction === "outbound" ? null : c.fromName} callable={c.direction === "inbound"} />
+                      )}
                     </td>
                     {missedPatients && (
                       <td className="px-4 py-3">
-                        <MissedPatient match={missedPatients.get(c.id)} href={patientHref} />
+                        <MissedPatient match={missedPatients.get(c.id)} href={patientHref} searchCode={numberSearches} />
                       </td>
                     )}
                     <td className="px-4 py-3">
-                      <Party number={c.toNumber} name={c.direction === "inbound" ? null : c.toName} />
+                      <Party number={c.toNumber} name={c.direction === "inbound" ? null : c.toName} callable={c.direction === "outbound"} />
                     </td>
                     {showBooking &&
                       (() => {
@@ -418,7 +525,7 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                                 notSaid
                               )}
                               {c.ai?.callerRelation && <p className="text-xs text-slate-500">Caller: {c.ai.callerRelation}</p>}
-                              {c.ai?.patientPhone && <p className="whitespace-nowrap text-xs tabular-nums text-slate-500">Gave {phone(c.ai.patientPhone.startsWith("0") ? `+44${c.ai.patientPhone.slice(1)}` : c.ai.patientPhone)}</p>}
+                              {c.ai?.patientPhone && <p className="whitespace-nowrap text-xs tabular-nums text-slate-500">Gave <PhoneNumber number={c.ai.patientPhone} label={phone(c.ai.patientPhone.startsWith("0") ? `+44${c.ai.patientPhone.slice(1)}` : c.ai.patientPhone)} /></p>}
                               {c.ai?.patientEmail && <p className="max-w-48 truncate text-xs text-slate-500" title={c.ai.patientEmail}>{c.ai.patientEmail}</p>}
                             </td>
                             <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-700">{dob(c.ai?.patientDob) ?? notSaid}</td>
@@ -442,8 +549,19 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                         )}
                       </td>
                     )}
+                    <td className="whitespace-nowrap px-4 py-3">
+                      <WaitDetails call={waitCall(c)} timeZone={timeZone} benchmark={c.phoneLineName ? waitUsual[c.phoneLineName] : null} callHref={callHref(c.id)} />
+                    </td>
                     <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-700">{duration(c.durationSec)}</td>
-                    <td className="px-4 py-3 text-slate-700">{c.xelionUserName ?? <span className="text-slate-400">—</span>}</td>
+                    <td className="px-4 py-3 text-slate-700">
+                      {c.xelionUserName ??
+                        (missedPage ? <MissedHandledBy thread={threads.get(c.id)} line={c.phoneLineName} href={callHref(c.id)} /> : <span className="text-slate-400">—</span>)}
+                    </td>
+                    {quality && (
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <QualityCell quality={quality.get(c.id)} href={`${callHref(c.id)}#coaching`} />
+                      </td>
+                    )}
                     <td className="whitespace-nowrap px-4 py-3">
                       {c.phoneLineName ? (
                         <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
@@ -490,18 +608,49 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                               .filter(Boolean)
                               .join("\n");
                             const badge = "inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200";
-                            return showPatients && c.booking.patientId ? (
-                              <Link href={patientHref(c.booking.patientId)} scroll={false} title={tip} className={clsx(badge, "hover:bg-emerald-100")}>
-                                <CalendarCheck className="size-3" aria-hidden />
-                                Booked
-                              </Link>
-                            ) : (
-                              <span title={tip} className={badge}>
-                                <CalendarCheck className="size-3" aria-hidden />
-                                Booked
+                            return (
+                              <span className="flex flex-col items-start gap-1">
+                                {showPatients && c.booking.patientId ? (
+                                  <Link href={patientHref(c.booking.patientId)} scroll={false} title={tip} className={clsx(badge, "hover:bg-emerald-100")}>
+                                    <CalendarCheck className="size-3" aria-hidden />
+                                    Booked
+                                  </Link>
+                                ) : (
+                                  <span title={tip} className={badge}>
+                                    <CalendarCheck className="size-3" aria-hidden />
+                                    Booked
+                                  </span>
+                                )}
                               </span>
                             );
                           })()}
+                      </td>
+                    )}
+                    {bookingChecks && (
+                      <td className="px-4 py-3">
+                        <BookingCheckCell result={bookingChecks.get(c.id)} href={callHref(c.id)} />
+                      </td>
+                    )}
+                    {showPatients && (
+                      <td className="whitespace-nowrap px-4 py-3">
+                        {c.bookingConfirmed ? (
+                          <Link href={`${callHref(c.id)}#booking-details`} scroll={false} title="Click to read the Semble booking details" className="inline-flex rounded-full hover:opacity-80 hover:ring-2 hover:ring-brand-200">
+                            <BookingSourceBadge booking={c.booking} showUnknown unknownText="Not Available" />
+                          </Link>
+                        ) : (
+                          <NotAvailable />
+                        )}
+                      </td>
+                    )}
+                    {showPatients && (
+                      <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-800">
+                        {c.bookingConfirmed && formatGbp(c.booking.price) ? (
+                          <Link href={`${callHref(c.id)}#booking-details`} scroll={false} title="Click to read the Semble booking details" className="font-medium text-brand-700 hover:underline">
+                            {formatGbp(c.booking.price)}
+                          </Link>
+                        ) : (
+                          <NotAvailable />
+                        )}
                       </td>
                     )}
                     {showPatients && (
@@ -520,11 +669,12 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                                   {p.name}
                                 </Link>
                                 <PatientId id={p.id} className="flex max-w-56 pl-5" label={false} />
+                                <SembleProfileLink patientId={p.id} className="pl-5" />
                               </li>
                             ))}
                           </ul>
                         ) : (
-                          <span className="text-slate-400">—</span>
+                          <SembleProfileLink patientId={null} />
                         )}
                       </td>
                     )}
@@ -581,7 +731,7 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-slate-50/60 px-4 py-3 text-sm text-slate-600">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
               <span>
-                {((filters.page - 1) * size + 1).toLocaleString("en-GB")}–{Math.min(filters.page * size, total).toLocaleString("en-GB")} of {total.toLocaleString("en-GB")} calls
+                {((filters.page - 1) * size + 1).toLocaleString("en-GB")}–{Math.min(filters.page * size, total).toLocaleString("en-GB")} of {total.toLocaleString("en-GB")} {groups ? "callers" : "calls"}
               </span>
               <CallsPager baseHref={query({ size: undefined })} page={filters.page} size={size} total={total} sizes={PAGE_SIZES} defaultSize={PAGE_SIZE} />
             </div>
@@ -606,6 +756,19 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
           <PatientDialog sembleId={openPatient} user={user} timeZone={timeZone} closeHref={patientHref(undefined)} />
         </Suspense>
       )}
+      {missedPage && openCaller && !openCall && (
+        <Suspense fallback={<DialogLoading />}>
+          <CallerHistoryDialog
+            user={user}
+            callerKey={openCaller}
+            group={[...(groups?.values() ?? [])].find((g) => g.callerKey === openCaller)}
+            periodLabel={periodLabel(filters)}
+            timeZone={timeZone}
+            closeHref={callerHref(undefined)}
+            callHref={(id) => callHref(id)}
+          />
+        </Suspense>
+      )}
       {openCall && (
         <Suspense fallback={<DialogLoading />}>
           <CallDialog callId={openCall} user={user} timeZone={timeZone} closeHref={callHref(undefined)} />
@@ -615,13 +778,103 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
   );
 }
 
+/**
+ * Missed Calls "Handled by": nobody answered the call itself (Xelion records no
+ * staff member on a missed call, only the line it rang), so this shows who dealt
+ * with it afterwards, from the callback log: who rang the caller back, who
+ * answered when they rang again, or who tried to ring back.
+ */
+function MissedHandledBy({ thread, line, href }: { thread: CallbackThread | undefined; line: string | null; href: string }) {
+  const followUps = thread?.entries.slice(1) ?? [];
+  // The log stops at the first call that reached the caller, so for those statuses it is the last entry.
+  const reached = thread?.status === "called_back" || thread?.status === "rang_again" ? followUps.at(-1) : undefined;
+  const tried = followUps.filter((e) => e.direction === "outbound" && e.handledBy).at(-1);
+  const who = reached?.handledBy ?? tried?.handledBy;
+  if (!who)
+    return (
+      <span className="block text-xs text-slate-400" title="Nobody answered this call and nobody has rung the caller back yet">
+        Not handled yet
+        {line && <span className="block">Rang {line}</span>}
+      </span>
+    );
+  const how = reached ? (thread!.status === "called_back" ? "Called back" : "Answered when they rang again") : "Tried to ring back";
+  return (
+    <Link href={href} scroll={false} title="Open the call and its callback log" className="block hover:opacity-80">
+      <span className="block font-medium text-slate-900">{who}</span>
+      <span className={clsx("block whitespace-nowrap text-xs", reached ? "text-emerald-700" : "text-amber-700")}>{how}</span>
+    </Link>
+  );
+}
+
+/** How many attempts the hover list shows; the history popup shows all of them. */
+const HOVER_ATTEMPTS = 10;
+
+/**
+ * Missed Calls: the caller's number (a link to its call history) and, when the
+ * number missed more than once in the period, "N Times Missed" with the time of
+ * each attempt on hover.
+ */
+function MissedCaller({ c, group, href, timeZone }: { c: CallRow; group: MissedGroup; href: string; timeZone: string }) {
+  const shown = group.attempts.slice(0, HOVER_ATTEMPTS);
+  return (
+    <div className="min-w-0">
+      <div className="flex items-start gap-1.5">
+        <Link href={href} scroll={false} title="Show every call with this number" className="block min-w-0 rounded-md hover:opacity-80">
+          <span className="block font-medium tabular-nums text-brand-700 hover:underline">{phone(c.fromNumber)}</span>
+          {c.fromName && c.fromName !== c.fromNumber && <span className="block truncate text-xs text-slate-500">{c.fromName}</span>}
+        </Link>
+        <PhoneNumber number={c.fromNumber} iconOnly />
+      </div>
+      {group.count > 1 && (
+        <HoverCard
+          content={
+            <div className="space-y-1.5 text-xs">
+              <p className="font-semibold text-slate-900">{group.count} missed calls from this number</p>
+              <ol className="space-y-0.5">
+                {shown.map((a, i) => (
+                  <li key={a.id} className="flex justify-between gap-3 tabular-nums text-slate-700">
+                    <span>{formatDateTime(new Date(a.at), timeZone)}</span>
+                    <span className="text-slate-500">#{group.attempts.length - i}</span>
+                  </li>
+                ))}
+              </ol>
+              {group.count > shown.length && <p className="text-slate-500">and {group.count - shown.length} earlier</p>}
+              <p className="text-slate-500">Click for the full call history.</p>
+            </div>
+          }
+        >
+          <Link
+            href={href}
+            scroll={false}
+            className="mt-1 inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-inset ring-rose-200 hover:bg-rose-100"
+          >
+            <PhoneMissed className="size-3" aria-hidden />
+            {group.count} Times Missed
+          </Link>
+        </HoverCard>
+      )}
+    </div>
+  );
+}
+
+/** No matched Semble booking, or Semble did not record the value. */
+function NotAvailable() {
+  return <span className="text-xs text-slate-400">Not Available</span>;
+}
+
 /** Missed Calls: the Semble patient(s) with the caller's number (name and Patient ID), or "Patient Not Found". */
-function MissedPatient({ match, href }: { match: PatientMatch | undefined; href: (id: string | undefined) => string }) {
+function MissedPatient({ match, href, searchCode }: { match: PatientMatch | undefined; href: (id: string | undefined) => string; searchCode: Map<string, string> }) {
   if (!match || match.status === "no_number") return <span className="text-xs text-slate-400">No caller number</span>;
-  if (match.status === "not_found") return <span className="whitespace-nowrap text-xs font-medium text-slate-500">Patient Not Found</span>;
+  if (match.status === "not_found")
+    return (
+      <span className="block whitespace-nowrap text-xs">
+        <span className="block font-medium text-slate-500">Patient Not Found</span>
+        <SembleProfileLink patientId={null} noPatientText="No Semble profile to open" />
+      </span>
+    );
   if (match.status === "several")
     return (
-      <Link href={`/semble/patients?q=${encodeURIComponent(match.number)}`} className="text-xs font-medium text-amber-700 hover:underline" title="Too many patients share this number to tell who called">
+      <Link href={pathWith("/semble/patients", { s: searchCode.get(match.number.trim().slice(0, 100)) })} className="text-xs font-medium text-amber-700 hover:underline" title="Too many patients share this number to tell who called">
         {match.count} patients share this number
       </Link>
     );
@@ -635,8 +888,31 @@ function MissedPatient({ match, href }: { match: PatientMatch | undefined; href:
             {p.name}
           </Link>
           <PatientId id={p.id} className="flex max-w-56 pl-5" />
+          <SembleProfileLink patientId={p.id} className="pl-5" />
         </li>
       ))}
     </ul>
+  );
+}
+
+/** All Calls "Quality": the call's quality score (click for the five checks), or why there is none. */
+function QualityCell({ quality, href }: { quality: CallQuality | undefined; href: string }) {
+  if (!quality) return <span className="text-slate-400" title="Not scored: only answered calls of 30 seconds or more with a transcript are scored">—</span>;
+  if (quality.state === "scored")
+    return (
+      <Link href={href} scroll={false} className="inline-flex rounded-full hover:opacity-80 hover:ring-2 hover:ring-brand-200" title={`${QUALITY_HELP} Click to see the checks.`}>
+        <QualityChip score={quality.score} title={`${QUALITY_HELP} Click to see the checks.`} />
+      </Link>
+    );
+  const text = { pending: "Scoring…", not_coachable: "N/A", no_checks: "N/A" }[quality.state];
+  const title = {
+    pending: "Waiting for the AI to score this call (a few minutes)",
+    not_coachable: "Not a conversation with a patient or enquirer (internal, supplier, wrong number…), so not scored",
+    no_checks: "None of the quality checks applied on this call",
+  }[quality.state];
+  return (
+    <Link href={href} scroll={false} className="text-xs text-slate-400 hover:text-slate-600" title={title}>
+      {text}
+    </Link>
   );
 }

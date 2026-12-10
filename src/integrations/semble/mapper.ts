@@ -118,6 +118,8 @@ export type MappedBooking = {
   billed: boolean | null;
   sembleCreatedAt: Date | null;
   sembleUpdatedAt: Date | null;
+  onlineBookingPaymentStatus: string | null;
+  cancellationNoticeHours: number | null;
 };
 
 export function mapBooking(b: SembleApiBooking): MappedBooking {
@@ -146,5 +148,7 @@ export function mapBooking(b: SembleApiBooking): MappedBooking {
     billed: bool(b.billed),
     sembleCreatedAt: parseSembleTime(b.createdAt),
     sembleUpdatedAt: parseSembleTime(b.updatedAt),
+    onlineBookingPaymentStatus: text(b.onlineBookingPaymentStatus),
+    cancellationNoticeHours: typeof b.patientPortalCancellationNoticeHours === "number" && Number.isInteger(b.patientPortalCancellationNoticeHours) ? b.patientPortalCancellationNoticeHours : null,
   };
 }

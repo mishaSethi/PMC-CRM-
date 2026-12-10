@@ -49,29 +49,46 @@ const whereCalls = (user: CurrentUser) => {
 export type CompetitorSummary = { id: string; name: string; total: number; competitor: number; calls: number; lastAt: Date | null };
 
 /** Every clinic named on calls the user can see, most mentioned first. Null when the user cannot see calls. */
-export async function listCompetitors(user: CurrentUser): Promise<CompetitorSummary[] | null> {
+export async function listCompetitors(user: CurrentUser, days: number | null = null): Promise<CompetitorSummary[] | null> {
   const where = whereCalls(user);
   if (!where) return null;
+  const since = days ? sql` and m.call_started_at >= now() - make_interval(days => ${days})` : sql``;
   const { rows } = await getDb().execute(sql`
     select co.id, co.name, count(*)::int as total, count(*) filter (where m.kind = 'competitor')::int as competitor,
       count(distinct m.call_id)::int as calls, max(m.call_started_at) as "lastAt"
     from competitor_mentions m
     join competitors co on co.id = m.competitor_id
     join calls on calls.id = m.call_id
-    where ${where}
+    where ${where}${since}
     group by co.id, co.name
     order by competitor desc, total desc, co.name`);
   return (rows as (Omit<CompetitorSummary, "lastAt"> & { lastAt: string | null })[]).map((r) => ({ ...r, lastAt: r.lastAt ? new Date(r.lastAt) : null }));
 }
 
-export type MentionFilters = { competitor?: string; kind?: CompetitorKind; page: number };
+export type MentionFilters = {
+  competitor?: string;
+  kind?: CompetitorKind;
+  /** Days back (MENTION_PERIODS); null = all time. */
+  days: number | null;
+  page: number;
+};
+
+/** Period choices on the Competitors page (days back; null = all time). */
+export const MENTION_PERIODS = [
+  { days: 7, label: "7 days" },
+  { days: 30, label: "30 days" },
+  { days: 90, label: "90 days" },
+  { days: null, label: "All time" },
+] as const;
 
 export function parseMentionFilters(sp: Record<string, string | string[] | undefined>): MentionFilters {
   const one = (k: string) => (Array.isArray(sp[k]) ? sp[k][0] : sp[k]);
   const competitor = one("competitor");
   const kind = one("kind");
   const page = Number(one("page"));
+  const days = one("days");
   return {
+    days: days === "all" ? null : (MENTION_PERIODS.find((p) => String(p.days) === days)?.days ?? 30),
     competitor: competitor && /^[0-9a-f-]{36}$/i.test(competitor) ? competitor : undefined,
     kind: (KINDS as readonly string[]).includes(kind ?? "") ? (kind as CompetitorKind) : undefined,
     page: Number.isInteger(page) && page > 0 && page < 10_000 ? page : 1,
@@ -109,6 +126,7 @@ export async function listMentions(user: CurrentUser, f: MentionFilters): Promis
   const conditions = [where];
   if (f.competitor) conditions.push(sql`m.competitor_id = ${f.competitor}`);
   if (f.kind) conditions.push(sql`m.kind = ${f.kind}`);
+  if (f.days) conditions.push(sql`m.call_started_at >= now() - make_interval(days => ${f.days})`);
   const filter = sql.join(conditions, sql` and `);
   const db = getDb();
   const [list, count] = await Promise.all([
@@ -192,4 +210,39 @@ export async function competitorCoverage(): Promise<{ checked: number; waiting: 
     from call_transcripts t left join competitor_scans s on s.call_id = t.call_id
     where t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 1`);
   return rows[0] as { checked: number; waiting: number };
+}
+
+export type ClinicCount = { key: string; competitorId: string; name: string; kind: CompetitorKind; mentions: number };
+
+/**
+ * Keywords → Competitors chart and lists: how many calls named each clinic in
+ * the period, split into competitors and the other clinics named (the caller's
+ * own GP / NHS, their workplace, other). A clinic counts once per call (one row
+ * per call and clinic, see competitor_mentions), on the calls the user can see.
+ * Null when the user cannot see calls.
+ */
+export async function competitorMentionStats(user: CurrentUser, days: number | null): Promise<{ competitors: ClinicCount[]; others: ClinicCount[] } | null> {
+  const where = whereCalls(user);
+  if (!where) return null;
+  const since = days ? sql`m.call_started_at >= now() - make_interval(days => ${days})` : sql`true`;
+  const { rows } = await getDb().execute(sql`
+    select co.id as competitor_id, co.name, (m.kind = 'competitor') as is_competitor,
+      -- for other clinics, the role it was named in most often (own GP, workplace, other)
+      mode() within group (order by m.kind) as kind, count(*)::int as mentions
+    from competitor_mentions m
+    join competitors co on co.id = m.competitor_id
+    join calls on calls.id = m.call_id
+    where ${where} and ${since}
+    group by co.id, co.name, (m.kind = 'competitor')
+    order by mentions desc, co.name`);
+  const all = (rows as { competitor_id: string; name: string; is_competitor: boolean; kind: CompetitorKind; mentions: number }[]).map((r) => ({
+    key: `${r.is_competitor ? "c" : "o"}:${r.competitor_id}`,
+    competitorId: r.competitor_id,
+    name: r.name,
+    kind: r.kind,
+    mentions: Number(r.mentions),
+    isCompetitor: r.is_competitor,
+  }));
+  const strip = (c: (typeof all)[number]): ClinicCount => ({ key: c.key, competitorId: c.competitorId, name: c.name, kind: c.kind, mentions: c.mentions });
+  return { competitors: all.filter((c) => c.isCompetitor).map(strip), others: all.filter((c) => !c.isCompetitor).map(strip) };
 }

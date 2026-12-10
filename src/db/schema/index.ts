@@ -12,3 +12,6 @@ export * from "./transcripts";
 export * from "./leads";
 export * from "./analysis";
 export * from "./competitors";
+export * from "./appointments";
+export * from "./coaching";
+export * from "./search-tokens";

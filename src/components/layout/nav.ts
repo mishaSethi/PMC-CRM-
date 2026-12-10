@@ -71,6 +71,7 @@ export const NAV_GROUPS: NavGroup[] = [
         children: [
           { label: "Patients", href: "/semble/patients" },
           { label: "Bookings", href: "/semble/bookings" },
+          { label: "Call vs Booking", href: "/semble/booking-check" },
         ],
       },
       {
@@ -86,7 +87,17 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     title: "Team",
-    items: [{ label: "Staff", href: "/staff", icon: Contact }],
+    items: [
+      {
+        label: "Staff",
+        href: "/staff",
+        icon: Contact,
+        children: [
+          { label: "Staff Directory", href: "/staff" },
+          { label: "Staff Coaching", href: "/staff/coaching" },
+        ],
+      },
+    ],
   },
 ];
 

@@ -12,7 +12,7 @@ import { PageHeader } from "@/components/page-header";
 import { AccessDenied } from "@/components/settings/panel";
 import { PageLoader } from "@/components/ui/page-loader";
 import { buttonClass, inputClass } from "@/components/ui/styles";
-import { requireUser } from "@/lib/auth/dal";
+import { can, requireUser } from "@/lib/auth/dal";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { resolveScope } from "@/lib/rbac/permissions";
 import { NOT_BOOKED_REASONS } from "@/modules/analysis/contract";
@@ -28,7 +28,11 @@ import {
   type LeadCard,
   type LeadFilters,
 } from "@/modules/leads/service";
+import { searchAction } from "@/modules/search-tokens/actions";
+import { resolveSearch, tokenFor } from "@/modules/search-tokens/service";
 import { getSettings } from "@/modules/settings/service";
+import { SembleProfileLink } from "@/components/semble/semble-profile-link";
+import { PhoneNumber } from "@/components/calls/click-to-call";
 
 export const metadata: Metadata = { title: "Leads" };
 
@@ -103,13 +107,17 @@ async function LeadsSection({ searchParams }: { searchParams: PageProps<"/leads"
   const user = await requireUser();
   // Shows "x min ago", so render per request.
   await io();
-  const sp = await searchParams;
+  const raw = await searchParams;
   // Old links to the call list (e.g. from Settings → Xelion) go to Call Analysis.
-  if (CALL_FILTER_PARAMS.some((k) => sp[k] !== undefined)) {
+  if (CALL_FILTER_PARAMS.some((k) => raw[k] !== undefined)) {
     const p = new URLSearchParams();
-    for (const [k, v] of Object.entries(sp)) if (typeof v === "string") p.set(k, v);
+    for (const [k, v] of Object.entries(raw)) if (typeof v === "string" && k !== "q") p.set(k, v);
+    const code = await tokenFor(user.id, typeof raw.q === "string" ? raw.q : undefined);
+    if (code) p.set("s", code);
     redirect(`/calls/analysis?${p}`);
   }
+  // Search text is never kept in the URL: ?s=<code> stands for it.
+  const { sp, s } = await resolveSearch(user.id, "/leads", raw);
   const scope = leadsScopeFor(user);
   if (!scope) return <AccessDenied />;
   const [settings, owners] = await Promise.all([getSettings(), listAssignableUsers()]);
@@ -119,15 +127,16 @@ async function LeadsSection({ searchParams }: { searchParams: PageProps<"/leads"
 
   const href = (extra: Partial<Record<keyof LeadFilters, string | number | undefined>>) => {
     const p = new URLSearchParams();
-    const base = { q: f.q, owner: f.owner, view: f.view === "list" ? "list" : undefined, stage: f.stage, ...extra };
+    const base = { s, owner: f.owner, view: f.view === "list" ? "list" : undefined, stage: f.stage, ...extra };
     for (const [k, v] of Object.entries(base)) if (v !== undefined && v !== "") p.set(k, String(v));
-    const s = p.toString();
-    return s ? `/leads?${s}` : "/leads";
+    const qs = p.toString();
+    return qs ? `/leads?${qs}` : "/leads";
   };
 
   return (
     <div className="space-y-5">
-      <form action="/leads" className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <form action={searchAction} className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <input type="hidden" name="_path" value="/leads" />
         {f.view === "list" && <input type="hidden" name="view" value="list" />}
         <label className="min-w-56 flex-1">
           <span className="block text-xs font-medium text-slate-600">Search</span>
@@ -206,6 +215,8 @@ async function ListView({
   href: (extra: Partial<Record<keyof LeadFilters, string | number | undefined>>) => string;
 }) {
   const { rows, total } = await listLeadsList(user, scope, f);
+  // "View Semble Profile" only for users allowed to see Semble data.
+  const showSemble = can(user, "semble.read");
   const pages = Math.max(1, Math.ceil(total / LIST_PAGE_SIZE));
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -232,7 +243,14 @@ async function ListView({
                     <Link href={`/leads?lead=${l.id}`} className="font-medium text-slate-900 hover:text-brand-700 hover:underline">
                       {l.name ?? l.phone}
                     </Link>
-                    {l.name && <p className="text-xs tabular-nums text-slate-500">{l.phone}</p>}
+                    {l.name ? (
+                      <p className="text-xs">
+                        <PhoneNumber number={l.phone} label={l.phone} />
+                      </p>
+                    ) : (
+                      <PhoneNumber number={l.phone} iconOnly className="ml-1.5 align-middle" />
+                    )}
+                    {showSemble && <SembleProfileLink patientId={l.patientSembleId} />}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3">
                     <span className={clsx("rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset", STAGE_STYLE[l.stage])}>{stageLabel(l.stage)}</span>

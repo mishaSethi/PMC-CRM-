@@ -13,6 +13,8 @@ import { formatDateTime } from "@/lib/format";
 import { resolveScope } from "@/lib/rbac/permissions";
 import { BOOKING_OUTCOMES, NOT_BOOKED_REASONS } from "@/modules/analysis/contract";
 import { getLeadForUser, leadActivityLog, leadCallHistory, listAssignableUsers, stageLabel, type StageKey } from "@/modules/leads/service";
+import { SembleProfileLink } from "@/components/semble/semble-profile-link";
+import { PhoneNumber } from "@/components/calls/click-to-call";
 
 const SOURCE: Record<string, string> = { semble: "✓ Confirmed in Semble", ai: "From the AI call analysis", xelion: "From the phone system", manual: "Edited by staff" };
 const OUTCOME: Record<string, string> = { answered: "Answered", missed: "Missed", voicemail: "Voicemail", outbound: "No answer", unknown: "Unknown" };
@@ -54,7 +56,7 @@ export async function LeadDetail({ id, openCall, user, tz }: { id: string; openC
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{lead.name ?? lead.phone}</h1>
             <p className="mt-1 text-sm text-slate-600">
-              <span className="tabular-nums">{lead.phone}</span>
+              <PhoneNumber number={lead.phone} label={lead.phone} />
               {lead.detailsSource && <span className="ml-2 text-xs text-slate-500">· {SOURCE[lead.detailsSource] ?? lead.detailsSource}</span>}
             </p>
             {lead.patientSembleId && can(user, "semble.read") && (
@@ -63,6 +65,12 @@ export async function LeadDetail({ id, openCall, user, tz }: { id: string; openC
                 <Link href={`/semble/patients?view=${lead.patientSembleId}`} className="text-xs font-semibold text-brand-700 hover:text-brand-800">
                   Open patient →
                 </Link>
+                <SembleProfileLink patientId={lead.patientSembleId} />
+              </p>
+            )}
+            {!lead.patientSembleId && can(user, "semble.read") && (
+              <p className="mt-1">
+                <SembleProfileLink patientId={null} />
               </p>
             )}
             <p className="mt-1 text-xs text-slate-500">

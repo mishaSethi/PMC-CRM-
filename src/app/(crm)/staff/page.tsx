@@ -9,8 +9,11 @@ import { buttonClass, inputClass } from "@/components/ui/styles";
 import { can, requireUser } from "@/lib/auth/dal";
 import { formatDateTime } from "@/lib/format";
 import { ukNumber } from "@/lib/phone";
+import { searchAction } from "@/modules/search-tokens/actions";
+import { pathWith, resolveSearch, tokensFor } from "@/modules/search-tokens/service";
 import { getSettings } from "@/modules/settings/service";
 import { listStaffDirectory, type StaffMember } from "@/modules/xelion-directory/service";
+import { coachingScope } from "@/modules/coaching/service";
 import { PageLoader } from "@/components/ui/page-loader";
 
 export const metadata: Metadata = { title: "Staff" };
@@ -49,16 +52,21 @@ function matches(s: StaffMember, q: string): boolean {
 async function Directory({ searchParams }: { searchParams: PageProps<"/staff">["searchParams"] }) {
   const user = await requireUser();
   if (!can(user, "users.read") && !can(user, "users.manage")) return <AccessDenied />;
-  const [sp, staff, settings] = await Promise.all([searchParams, listStaffDirectory(), getSettings()]);
+  const [raw, staff, settings] = await Promise.all([searchParams, listStaffDirectory(), getSettings()]);
+  const showCoaching = coachingScope(user) !== null;
+  // Search text is never kept in the URL: ?s=<code> stands for it.
+  const { sp, s: code } = await resolveSearch(user.id, "/staff", raw);
   const tz = settings["general.timezone"];
   const q = one(sp.q);
   const location = one(sp.location);
 
   const locations = [...new Set(staff.flatMap((s) => s.lines))].sort((a, b) => a.localeCompare(b));
   const shown = staff.filter((s) => matches(s, q) && (!location || s.lines.includes(location)));
+  // Each name opens that person's calls: searched by code, so the name is not in the URL.
+  const callSearch = await tokensFor(user.id, shown.map((s) => s.name));
   const hrefFor = (loc: string) => {
     const p = new URLSearchParams();
-    if (q) p.set("q", q);
+    if (code) p.set("s", code);
     if (loc) p.set("location", loc);
     const s = p.toString();
     return s ? `/staff?${s}` : "/staff";
@@ -68,7 +76,8 @@ async function Directory({ searchParams }: { searchParams: PageProps<"/staff">["
     <div className="space-y-4">
       {/* Search */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <form action="/staff" className="flex w-full max-w-md items-center gap-2">
+        <form action={searchAction} className="flex w-full max-w-md items-center gap-2">
+          <input type="hidden" name="_path" value="/staff" />
           {location && <input type="hidden" name="location" value={location} />}
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
@@ -142,7 +151,7 @@ async function Directory({ searchParams }: { searchParams: PageProps<"/staff">["
                       <td className="px-4 py-3">
                         <div className="min-w-0">
                           <Link
-                            href={`/leads?period=all&q=${encodeURIComponent(s.name ?? "")}`}
+                            href={pathWith("/calls/analysis", { period: "all", s: callSearch.get((s.name ?? "").trim().slice(0, 100)) })}
                             className="font-medium text-slate-900 hover:text-brand-700"
                           >
                             {name}
@@ -150,6 +159,11 @@ async function Directory({ searchParams }: { searchParams: PageProps<"/staff">["
                           <p className="truncate text-xs text-slate-500">
                             {s.crmUserEmail ?? <span className="italic">Not linked to a CRM account</span>}
                           </p>
+                          {showCoaching && (
+                            <Link href={`/staff/coaching?staff=${encodeURIComponent(s.ref)}`} className="text-xs font-semibold text-brand-700 hover:text-brand-800">
+                              View coaching →
+                            </Link>
+                          )}
                         </div>
                       </td>
                       <td className="px-4 py-3">

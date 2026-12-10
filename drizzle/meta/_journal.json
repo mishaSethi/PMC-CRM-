@@ -120,6 +120,55 @@
       "when": 1796727130360,
       "tag": "0016_competitors",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796887393644,
+      "tag": "0017_call_appointments",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796895202641,
+      "tag": "0018_staff_coaching",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796895382005,
+      "tag": "0019_search_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796895638109,
+      "tag": "0020_service_mentions",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796897765446,
+      "tag": "0021_crm_work_notify",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796901683263,
+      "tag": "0022_booking_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796904766479,
+      "tag": "0023_call_quality_score",
+      "breakpoints": true
     }
   ]
 }

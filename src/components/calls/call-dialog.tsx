@@ -1,10 +1,15 @@
 import clsx from "clsx";
+import { ScrollIntoView } from "@/components/ui/scroll-into-view";
 import { ArrowDownLeft, ArrowUpRight, FileText, MapPin } from "lucide-react";
 import { DialogShell } from "@/components/semble/dialog-shell";
+import { callWait } from "@/lib/call-wait";
+import { WaitBreakdown } from "./wait-breakdown";
+import { WaitTime } from "./wait-time";
+import { waitBenchmarks } from "@/modules/calls/waiting";
 import type { CurrentUser } from "@/lib/auth/dal";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatGbp } from "@/lib/format";
 import { callbackThreads } from "@/modules/calls/callbacks";
-import { getCallDetailForUser, OUTCOMES } from "@/modules/calls/service";
+import { callsScope, getCallDetailForUser, OUTCOMES } from "@/modules/calls/service";
 import { redact, SENSITIVE_ENTITY_TYPES, sensitiveTexts } from "@/modules/transcripts/redact";
 import { getTranscript, type CallTranscript } from "@/modules/transcripts/service";
 import { ActionButton } from "@/components/ui/action-button";
@@ -17,10 +22,21 @@ import { can } from "@/lib/auth/dal";
 import { scanCallCompetitorsAction } from "@/modules/competitors/actions";
 import { COMPETITOR_KINDS, SAID_BY } from "@/modules/competitors/contract";
 import { getCallCompetitors, type CallCompetitor } from "@/modules/competitors/service";
+import { BookingComparison } from "@/components/appointments/booking-comparison";
+import { checkCallAppointmentsAction } from "@/modules/appointments/actions";
+import { getCallBookingComparison, type CallComparison } from "@/modules/appointments/service";
 import { CallAnalysisPanel } from "./call-analysis-panel";
+import { CoachingNotes } from "@/components/coaching/coaching-notes";
+import { coachCallAction } from "@/modules/coaching/actions";
+import { getCallCoaching } from "@/modules/coaching/service";
+import Link from "next/link";
 import { CallbackBadge, CallbackDetails } from "./callback-log";
 import { RecordingPlayer } from "./recording-player";
 import { TranscribeButton } from "./transcribe-button";
+import { PhoneNumber } from "./click-to-call";
+import { getCallBookingFields } from "@/modules/calls/booking-fields";
+import { BookingSourceBadge } from "@/components/semble/booking-source-badge";
+import { CallBookingDetails } from "./call-booking-details";
 
 /** Call details popup (?call=<id>): the call, its recording and its transcript. */
 
@@ -138,6 +154,83 @@ function withMentions(text: string, mentions: CallCompetitor[], labelled: Set<st
   });
 }
 
+/** Appointment said on the call vs the Semble booking (see modules/appointments). */
+function BookingCheckSection({ callId, data, timeZone }: { callId: string; data: CallComparison | null; timeZone: string }) {
+  const checked = data?.checkStatus === "completed";
+  return (
+    <section id="booking-check" className="scroll-mt-4 rounded-2xl border border-slate-200 p-4">
+      <ScrollIntoView id="booking-check" />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-900">Appointment: call vs Semble</h3>
+          <p className="text-xs text-slate-500">What was said on the call about an appointment, next to the booking recorded in Semble.</p>
+        </div>
+        {checked && <ActionButton action={checkCallAppointmentsAction.bind(null, callId)} label="Check again" pendingText="Checking…" variant="secondary" />}
+      </div>
+      {!checked ? (
+        <div className="mt-2 space-y-3">
+          <p className="text-sm text-slate-600">
+            {data?.checkStatus === "failed" ? "The last check did not work. " : "Not checked yet. "}
+            Calls where an appointment is discussed are checked automatically by Grok while AI analysis is switched on.
+          </p>
+          <ActionButton action={checkCallAppointmentsAction.bind(null, callId)} label="Check booking details" pendingText="Checking…" variant="secondary" />
+        </div>
+      ) : data!.comparisons.length === 0 ? (
+        <p className="mt-2 text-sm text-slate-500">No specific appointment (day, time or service) was discussed on this call.</p>
+      ) : (
+        <div className="mt-3 space-y-6">
+          {data!.comparisons.map((c, i) => (
+            <div key={i} className={clsx(i > 0 && "border-t border-slate-200 pt-5")}>
+              {data!.comparisons.length > 1 && <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Appointment {i + 1} of {data!.comparisons.length}</p>}
+              <BookingComparison c={c} timeZone={timeZone} />
+            </div>
+          ))}
+          {data!.patients.length === 0 && (
+            <p className="text-xs text-slate-500">No Semble patient could be linked to this call (no Patient ID, and the caller&apos;s number is not on a Semble patient), so no booking could be looked up.</p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Staff coaching for this call (Staff → Coaching): what was said, what could have been said, missed opportunities. */
+function CoachingSection({ callId, data }: { callId: string; data: NonNullable<Awaited<ReturnType<typeof getCallCoaching>>> }) {
+  const done = data.status === "completed" && data.notes;
+  return (
+    <section id="coaching" className="scroll-mt-4 rounded-2xl border border-slate-200 p-4">
+      <ScrollIntoView id="coaching" />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-900">Staff coaching</h3>
+          <p className="text-xs text-slate-500">
+            AI coaching for {data.staffName ?? "the staff member"} from this call&apos;s transcript.{" "}
+            {data.staffRef && (
+              <Link href={`/staff/coaching?staff=${encodeURIComponent(data.staffRef)}`} className="font-medium text-brand-700 hover:underline">
+                All their coaching →
+              </Link>
+            )}
+          </p>
+        </div>
+        {done && <ActionButton action={coachCallAction.bind(null, callId)} label="Coach again" pendingText="Coaching…" variant="secondary" />}
+      </div>
+      {done ? (
+        <div className="mt-3">
+          <CoachingNotes notes={data.notes!} patient={data.patient} />
+        </div>
+      ) : (
+        <div className="mt-2 space-y-3">
+          <p className="text-sm text-slate-600">
+            {data.status === "failed" ? "The last attempt did not work. " : "Not coached yet. "}
+            Answered calls are coached automatically by Grok while AI analysis is switched on.
+          </p>
+          <ActionButton action={coachCallAction.bind(null, callId)} label="Coach this call" pendingText="Coaching…" variant="secondary" />
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** Other clinics named on the call (Keywords → Competitors), found by Grok from the transcript. */
 function CompetitorsSection({ callId, data, linked }: { callId: string; data: { checked: boolean; failed: boolean; mentions: CallCompetitor[] }; linked: boolean }) {
   return (
@@ -230,9 +323,23 @@ export async function CallDialog({ callId, user, timeZone, closeHref }: { callId
     );
   }
   const inbound = call.direction === "inbound";
+  const waitKind = callWait(call).kind;
+  // The usual wait at this location (last 30 days), to compare this call's wait with.
+  const waitScope = callsScope(user);
+  const benchmarks = inbound && waitKind !== "none" && call.phoneLineName && waitScope ? await waitBenchmarks(user, waitScope, timeZone) : null;
   const customerNumber = inbound ? call.fromNumber : call.toNumber;
   const canLeads = resolveScope(user.permissions, "leads.read") !== null;
-  const [t, analysis, lead, competitorsFound] = await Promise.all([getTranscript(call.id), getAnalysis(call.id), canLeads ? leadForNumber(customerNumber) : null, getCallCompetitors(call.id)]);
+  const [t, analysis, lead, competitorsFound, bookingCheck, coaching, bookingFields] = await Promise.all([
+    getTranscript(call.id),
+    getAnalysis(call.id),
+    canLeads ? leadForNumber(customerNumber) : null,
+    getCallCompetitors(call.id),
+    // Appointment said on the call vs the Semble booking (users who may see Semble data).
+    getCallBookingComparison(user, call.id, timeZone),
+    getCallCoaching(user, call.id),
+    // Booking Source and Appointment Price of the Semble booking linked to the call.
+    getCallBookingFields(user, call.id),
+  ]);
   // The "Competitor Mentioned" label links to Keywords → Competitors for users who can open it.
   const competitorLinks = can(user, "keywords.read");
   // Missed incoming call: the callbacks and later calls from the same number.
@@ -252,10 +359,31 @@ export async function CallDialog({ callId, user, timeZone, closeHref }: { callId
         </header>
 
         <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-          <Info label="From">{call.fromNumber ?? "—"}</Info>
-          <Info label="To">{call.toNumber ?? "—"}</Info>
-          <Info label="Duration">{call.durationSec !== null ? `${Math.floor(call.durationSec / 60)}m ${String(call.durationSec % 60).padStart(2, "0")}s` : "—"}</Info>
+          <Info label="From">{inbound ? <PhoneNumber number={call.fromNumber} label={call.fromNumber ?? "—"} /> : (call.fromNumber ?? "—")}</Info>
+          <Info label="To">{inbound ? (call.toNumber ?? "—") : <PhoneNumber number={call.toNumber} label={call.toNumber ?? "—"} />}</Info>
+          {inbound && (
+            <Info label="Waiting time">
+              <WaitTime wait={callWait(call)} long />
+            </Info>
+          )}
+          <Info label="Duration (talk time)">{call.durationSec !== null ? `${Math.floor(call.durationSec / 60)}m ${String(call.durationSec % 60).padStart(2, "0")}s` : "—"}</Info>
           <Info label="Handled by">{call.xelionUserName ?? "—"}</Info>
+          {bookingFields && (
+            <>
+              <Info label="Booking source">
+                {bookingFields.booking ? (
+                  <a href="#booking-details" title="Read the booking details" className="inline-flex rounded-full hover:opacity-80">
+                    <BookingSourceBadge booking={bookingFields.booking} showUnknown unknownText="Not Available" />
+                  </a>
+                ) : (
+                  <span className="text-slate-400">Not Available</span>
+                )}
+              </Info>
+              <Info label="Appointment price">
+                <span title={bookingFields.booking?.appointment ?? undefined}>{formatGbp(bookingFields.booking?.price) ?? <span className="text-slate-400">Not Available</span>}</span>
+              </Info>
+            </>
+          )}
           {call.phoneLineName && (
             <Info label="Location">
               <span className="inline-flex items-center gap-1">
@@ -265,6 +393,15 @@ export async function CallDialog({ callId, user, timeZone, closeHref }: { callId
             </Info>
           )}
         </dl>
+
+        {bookingFields?.booking && <CallBookingDetails b={bookingFields.booking} timeZone={timeZone} />}
+
+        {inbound && waitKind !== "none" && (
+          <section id="waiting-time" className="rounded-2xl border border-slate-200 p-4">
+            <h3 className="mb-3 text-sm font-semibold text-slate-900">Waiting time details</h3>
+            <WaitBreakdown call={call} timeZone={timeZone} benchmark={call.phoneLineName ? benchmarks?.[call.phoneLineName] : null} />
+          </section>
+        )}
 
         {thread && (
           <section className="rounded-2xl border border-slate-200 p-4">
@@ -293,6 +430,9 @@ export async function CallDialog({ callId, user, timeZone, closeHref }: { callId
 
         <CallAnalysisPanel callId={call.id} a={analysis} hasTranscript={t?.status === "completed"} booked={call.booked} timeZone={timeZone} />
 
+        {t?.status === "completed" && bookingCheck && <BookingCheckSection callId={call.id} data={bookingCheck.result} timeZone={timeZone} />}
+
+        {t?.status === "completed" && coaching && <CoachingSection callId={call.id} data={coaching} />}
         {t?.status === "completed" && <CompetitorsSection callId={call.id} data={competitorsFound} linked={competitorLinks} />}
 
         <section>

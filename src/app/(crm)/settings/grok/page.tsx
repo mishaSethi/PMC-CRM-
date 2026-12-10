@@ -58,7 +58,7 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
 
 const n = (v: number) => v.toLocaleString("en-GB");
 const usd = (v: number) => `$${v.toFixed(v < 1 ? 3 : 2)}`;
-const KIND: Record<string, string> = { worker: "Worker", round: "Analysis round", manual: "Analyse button", error: "Error", settings: "Settings", leads: "Leads", competitors: "Competitors" };
+const KIND: Record<string, string> = { worker: "Worker", round: "Analysis round", manual: "Analyse button", error: "Error", settings: "Settings", leads: "Leads", competitors: "Competitors", services: "Services", appointments: "Booking details", coaching: "Staff coaching" };
 
 async function GrokSection({ searchParams }: { searchParams: PageProps<"/settings/grok">["searchParams"] }) {
   const user = await requireUser();

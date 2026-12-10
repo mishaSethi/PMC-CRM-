@@ -6,6 +6,8 @@ import { PageHeader } from "@/components/page-header";
 import { AccessDenied } from "@/components/settings/panel";
 import { requireUser } from "@/lib/auth/dal";
 import { callsScope, parseCallFilters } from "@/modules/calls/service";
+import { callerKeyForCall } from "@/modules/calls/missed-callers";
+import { resolveSearch } from "@/modules/search-tokens/service";
 import { getSettings } from "@/modules/settings/service";
 import { PageLoader } from "@/components/ui/page-loader";
 
@@ -30,7 +32,9 @@ async function MissedSection({ searchParams }: { searchParams: PageProps<"/calls
   const user = await requireUser();
   const scope = callsScope(user);
   if (!scope) return <AccessDenied />;
-  const [sp, settings] = await Promise.all([searchParams, getSettings()]);
+  const [raw, settings] = await Promise.all([searchParams, getSettings()]);
+  // Search text is never kept in the URL: ?s=<code> stands for it.
+  const { sp, s } = await resolveSearch(user.id, "/calls/missed", raw);
   const filters = { ...parseCallFilters(sp, { period: "7d" }), outcome: "missed" as const, direction: "inbound" as const };
-  return <CallsView user={user} scope={scope} filters={filters} timeZone={settings["general.timezone"]} basePath="/calls/missed" fixedOutcome="missed" openPatient={(Array.isArray(sp.patient) ? sp.patient[0] : sp.patient)?.slice(0, 40) || undefined} openCall={(Array.isArray(sp.call) ? sp.call[0] : sp.call)?.slice(0, 40) || undefined} />;
+  return <CallsView user={user} scope={scope} filters={filters} timeZone={settings["general.timezone"]} basePath="/calls/missed" search={s} fixedOutcome="missed" openPatient={(Array.isArray(sp.patient) ? sp.patient[0] : sp.patient)?.slice(0, 40) || undefined} openCall={(Array.isArray(sp.call) ? sp.call[0] : sp.call)?.slice(0, 40) || undefined} openCaller={await callerKeyForCall(user, scope, sp.caller)} />;
 }

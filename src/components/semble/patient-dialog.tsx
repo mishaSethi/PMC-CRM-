@@ -6,10 +6,14 @@ import type { CurrentUser } from "@/lib/auth/dal";
 import { todayIn } from "@/lib/dates";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { ukNumber } from "@/lib/phone";
+import { pathWith, tokenFor } from "@/modules/search-tokens/service";
 import { getPatientDetail, type PatientDetail } from "@/modules/semble/service";
 import { DialogShell } from "./dialog-shell";
 import { PatientId } from "./patient-id";
 import { ageOn, bookingStatus, formatDob } from "./format";
+import { SembleProfileLink } from "@/components/semble/semble-profile-link";
+import { PhoneNumber } from "@/components/calls/click-to-call";
+import { BookingSourceBadge } from "@/components/semble/booking-source-badge";
 
 /** The patient popup: everything the CRM holds about one Semble patient (read-only). */
 export async function PatientDialog({ sembleId, user, timeZone, closeHref }: { sembleId: string; user: CurrentUser; timeZone: string; closeHref: string }) {
@@ -27,6 +31,8 @@ export async function PatientDialog({ sembleId, user, timeZone, closeHref }: { s
   const { patient: p, stats, upcoming, recent, clinicians, calls } = detail;
   const name = [p.title, p.fullName].filter(Boolean).join(" ") || "Unnamed patient";
   const age = ageOn(p.dob, todayIn(timeZone));
+  // "See all calls" searches by the phone number through a code, so the number is not in the URL.
+  const callsCode = calls && calls.total > 0 && p.phones[0] ? await tokenFor(user.id, p.phones[0].number) : undefined;
   const address = [p.addressLine, p.city, p.postcode, p.country].filter(Boolean).join(", ");
 
   return (
@@ -39,6 +45,7 @@ export async function PatientDialog({ sembleId, user, timeZone, closeHref }: { s
         <div className="min-w-0">
           <h2 className="text-xl font-semibold text-slate-900">{name}</h2>
           <PatientId id={p.sembleId} className="mt-0.5" />
+          <SembleProfileLink patientId={p.sembleId} className="mt-2" button />
           <p className="mt-0.5 text-sm text-slate-600">
             {[p.dob ? `Born ${formatDob(p.dob)}${age !== null ? ` (age ${age})` : ""}` : null, p.gender].filter(Boolean).join(" · ") || "No date of birth in Semble"}
           </p>
@@ -60,9 +67,7 @@ export async function PatientDialog({ sembleId, user, timeZone, closeHref }: { s
                 ? "—"
                 : p.phones.map((ph, i) => (
                     <p key={i}>
-                      <a href={`tel:${ph.number.replace(/\s/g, "")}`} className="font-medium text-brand-700 hover:underline">
-                        {ukNumber(ph.number)}
-                      </a>
+                      <PhoneNumber number={ph.number} label={ukNumber(ph.number)} className="font-medium" />
                       {ph.type && <span className="ml-1.5 text-xs text-slate-500">{ph.type}</span>}
                     </p>
                   ))}
@@ -120,7 +125,7 @@ export async function PatientDialog({ sembleId, user, timeZone, closeHref }: { s
                 <p className="text-sm text-slate-700">
                   {calls.total.toLocaleString("en-GB")} call{calls.total === 1 ? "" : "s"} matched by phone number.{" "}
                   {p.phones[0] && (
-                    <Link href={`/leads?period=all&q=${encodeURIComponent(p.phones[0].number)}`} className="font-medium text-brand-700 hover:underline">
+                    <Link href={pathWith("/calls/analysis", { period: "all", s: callsCode })} className="font-medium text-brand-700 hover:underline">
                       See all calls
                     </Link>
                   )}
@@ -242,7 +247,10 @@ function BookingList({ title, rows, timeZone, empty }: { title: string; rows: Pa
                   </p>
                   {b.deleted && b.cancellationReason && <p className="text-xs text-slate-500">Reason: {b.cancellationReason}</p>}
                 </div>
-                <span className={clsx("shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset", s.className)}>{s.label}</span>
+                <span className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <BookingSourceBadge booking={b} />
+                  <span className={clsx("rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset", s.className)}>{s.label}</span>
+                </span>
               </li>
             );
           })}

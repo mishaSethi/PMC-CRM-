@@ -45,7 +45,8 @@ const BOOKING_FIELDS = `
   appointment { title duration price }
   start end patientId
   patient { id firstName lastName }
-  reference billed status createdAt updatedAt`;
+  reference billed status createdAt updatedAt
+  onlineBookingPaymentStatus patientPortalCancellationNoticeHours`;
 
 export const PATIENTS_QUERY = `query CrmPatients($cursorPagination: CursorPagination, $options: QueryOptions) {
   patients(cursorPagination: $cursorPagination, options: $options) {

@@ -40,6 +40,8 @@ export type SembleApiBooking = {
   status?: string | null;
   createdAt?: string | null;
   updatedAt?: string | null;
+  onlineBookingPaymentStatus?: string | null;
+  patientPortalCancellationNoticeHours?: number | null;
 };
 
 export type SembleList<T> = { data: T[]; pageInfo?: SemblePageInfo | null };

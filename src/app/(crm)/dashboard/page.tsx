@@ -8,7 +8,6 @@ import {
   PhoneCall,
   PhoneIncoming,
   PhoneMissed,
-  PhoneOff,
   Plug,
   Target,
   Users,
@@ -24,21 +23,22 @@ import { can, requireUser } from "@/lib/auth/dal";
 import { getEnv } from "@/lib/env";
 import { formatDateTime } from "@/lib/format";
 import { callsScope } from "@/modules/calls/service";
-import { getDashboardFigures, parseRange, RANGES, type Range } from "@/modules/dashboard/service";
+import { getDashboardFigures, parseRange, PRIORITY_OPPORTUNITY_DAYS, RANGES, type Range } from "@/modules/dashboard/service";
 import { getSettings } from "@/modules/settings/service";
 import { getSetupStatus } from "@/modules/system/setup-status";
+import { PhoneNumber } from "@/components/calls/click-to-call";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
 /* ---------- summary cards ---------- */
 
-type SummaryKey = "total" | "answered" | "missed" | "booked";
-const SUMMARY: { label: string; icon: LucideIcon; key?: SummaryKey; href?: string; awaiting?: string }[] = [
+type SummaryKey = "total" | "answered" | "missed" | "priority" | "booked";
+const SUMMARY: { label: string; icon: LucideIcon; key: SummaryKey; href: string }[] = [
   { label: "Total calls", icon: PhoneCall, key: "total", href: "/calls/analysis" },
   { label: "Answered calls", icon: PhoneIncoming, key: "answered", href: "/calls/analysis?direction=inbound&outcome=answered" },
   { label: "Missed calls", icon: PhoneMissed, key: "missed", href: "/calls/missed" },
-  { label: "Irrelevant calls", icon: PhoneOff, awaiting: "Needs AI call analysis" },
-  { label: "Priority opportunities", icon: Target, awaiting: "Needs AI call analysis" },
+  // Priority missed opportunities: answered calls that did not book, AI score 70+ (same as that page).
+  { label: "Priority missed opportunities", icon: Target, key: "priority", href: "/opportunities/priority" },
   { label: "Appointments booked", icon: CalendarCheck, key: "booked", href: "/calls" },
 ];
 
@@ -257,19 +257,21 @@ async function LiveFigures({ searchParams }: { searchParams: PageProps<"/dashboa
   const tz = settings["general.timezone"];
   const range: Range = parseRange(sp.range);
   const r = RANGES[range];
-  const { summary, activity, locations, staff, missed } = await getDashboardFigures(user.id, scope, range, tz);
+  const { summary, activity, locations, staff, missed, priority } = await getDashboardFigures(user.id, scope, range, tz);
   // Bookings come from Semble, so only users who may see Semble data get the figure.
   const seesBookings = can(user, "semble.read");
   const values: Record<SummaryKey, number | undefined> = {
     total: summary.total,
     answered: summary.answered,
     missed: summary.missed,
+    priority,
     booked: seesBookings ? summary.booked : undefined,
   };
   const notes: Record<SummaryKey, string> = {
     total: `${fmt(summary.incoming)} in · ${fmt(summary.outgoing)} out`,
     answered: `${pct(summary.answered, summary.incoming)} of incoming`,
     missed: `${pct(summary.missed, summary.incoming)} of incoming`,
+    priority: `Didn't book, AI score 70+ · last ${PRIORITY_OPPORTUNITY_DAYS} days`,
     booked: seesBookings ? `${pct(summary.booked, summary.total)} of calls` : "No access to Semble",
   };
   const maxLoc = Math.max(1, ...locations.map((l) => l.incoming));
@@ -295,15 +297,15 @@ async function LiveFigures({ searchParams }: { searchParams: PageProps<"/dashboa
         </nav>
       </div>
 
-      <section aria-label="Summary" className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      <section aria-label="Summary" className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {SUMMARY.map((s) => (
           <SummaryCard
             key={s.label}
             label={s.label}
             icon={s.icon}
             href={s.key === "booked" && !seesBookings ? undefined : s.href}
-            value={s.key ? values[s.key] : undefined}
-            note={s.key ? notes[s.key] : (s.awaiting ?? "")}
+            value={values[s.key]}
+            note={notes[s.key]}
           />
         ))}
       </section>
@@ -378,7 +380,7 @@ async function LiveFigures({ searchParams }: { searchParams: PageProps<"/dashboa
               {missed.map((m) => (
                 <li key={m.id} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
                   <span>
-                    <span className="font-medium tabular-nums text-slate-900">{m.fromNumber ?? "Withheld"}</span>
+                    <span className="font-medium tabular-nums text-slate-900">{m.fromNumber ? <PhoneNumber number={m.fromNumber} label={m.fromNumber} className="font-medium" /> : "Withheld"}</span>
                     {m.line && <span className="ml-2 text-xs text-slate-500">{m.line}</span>}
                   </span>
                   <span className="whitespace-nowrap text-xs text-slate-500">{formatDateTime(m.startedAt, tz)}</span>

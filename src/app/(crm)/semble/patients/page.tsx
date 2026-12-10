@@ -15,8 +15,12 @@ import { todayIn } from "@/lib/dates";
 import { formatDate } from "@/lib/format";
 import { ukNumber } from "@/lib/phone";
 import { listPatients, PAGE_SIZE, PATIENT_SHOW, PATIENT_SORT, parsePatientFilters, type PatientFilters } from "@/modules/semble/service";
+import { searchAction } from "@/modules/search-tokens/actions";
+import { resolveSearch } from "@/modules/search-tokens/service";
 import { getSettings } from "@/modules/settings/service";
 import { PageLoader } from "@/components/ui/page-loader";
+import { SembleProfileLink } from "@/components/semble/semble-profile-link";
+import { PhoneNumber } from "@/components/calls/click-to-call";
 
 export const metadata: Metadata = { title: "Semble Patients" };
 
@@ -35,9 +39,10 @@ export default function Page({ searchParams }: PageProps<"/semble/patients">) {
   );
 }
 
-function params(f: PatientFilters, view?: string): Record<string, string | undefined> {
+/** The filters as URL parameters. The search text itself is never in the URL, only its code (s). */
+function params(f: PatientFilters, s: string | undefined, view?: string): Record<string, string | undefined> {
   return {
-    q: f.q,
+    s,
     show: f.show === "all" ? undefined : f.show,
     sort: f.sort === "name" ? undefined : f.sort,
     page: String(f.page),
@@ -50,19 +55,21 @@ async function PatientsSection({ searchParams }: { searchParams: PageProps<"/sem
   // Cache Components: this section reads the current time (ages, upcoming bookings), so render it per request.
   await io();
   if (!can(user, "semble.read")) return <AccessDenied />;
-  const [sp, settings] = await Promise.all([searchParams, getSettings()]);
+  const [raw, settings] = await Promise.all([searchParams, getSettings()]);
+  const { sp, s } = await resolveSearch(user.id, "/semble/patients", raw);
   const tz = settings["general.timezone"];
   const today = todayIn(tz);
   const f = parsePatientFilters(sp);
   const view = (Array.isArray(sp.view) ? sp.view[0] : sp.view)?.slice(0, 100) || undefined;
   const { rows, total } = await listPatients(f);
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const current = params(f, view);
+  const current = params(f, s, view);
   const href = (changes: Record<string, string | number | undefined>) => withParams("/semble/patients", current, changes);
 
   return (
     <div className="space-y-6">
-      <form method="get" action="/semble/patients" className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <form action={searchAction} className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <input type="hidden" name="_path" value="/semble/patients" />
         <label className="min-w-64 flex-1">
           <span className="block text-xs font-medium text-slate-600">Search name, phone, email, postcode or date of birth</span>
           <input name="q" defaultValue={f.q} placeholder="e.g. Smith, 07700 900123 or 04/12/1980" className={clsx(inputClass, "mt-1")} />
@@ -126,6 +133,7 @@ async function PatientsSection({ searchParams }: { searchParams: PageProps<"/sem
                           {[p.title, p.fullName].filter(Boolean).join(" ") || "Unnamed patient"}
                         </Link>
                         <PatientId id={p.sembleId} className="mt-0.5 flex max-w-60" />
+                        <SembleProfileLink patientId={p.sembleId} />
                         {(p.archived || p.deceased) && (
                           <p className="text-xs">
                             {p.archived && <span className="mr-1 text-amber-700">Archived</span>}
@@ -141,7 +149,7 @@ async function PatientsSection({ searchParams }: { searchParams: PageProps<"/sem
                           ? "—"
                           : p.phones.map((ph, i) => (
                               <p key={i}>
-                                {ukNumber(ph.number)}
+                                <PhoneNumber number={ph.number} label={ukNumber(ph.number)} />
                                 {ph.type && <span className="ml-1 text-xs text-slate-500">{ph.type}</span>}
                               </p>
                             ))}

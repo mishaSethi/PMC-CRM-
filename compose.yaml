@@ -93,6 +93,9 @@ services:
       SEMBLE_ENABLED: ${SEMBLE_ENABLED:-false}
       SEMBLE_API_URL: ${SEMBLE_API_URL:-https://open.semble.io/graphql}
       SEMBLE_API_TOKEN: ${SEMBLE_API_TOKEN:-}
+      SEMBLE_PATIENT_URL: ${SEMBLE_PATIENT_URL:-https://app.semble.io/patient/{id}/summary}
+      SEMBLE_PORTAL_CANCEL_NOTICE_HOURS: ${SEMBLE_PORTAL_CANCEL_NOTICE_HOURS:-48}
+      CLICK_TO_CALL_URL: ${CLICK_TO_CALL_URL:-tel:{number}}
       TRANSCRIPTION_ENABLED: ${TRANSCRIPTION_ENABLED:-false}
       ASSEMBLYAI_API_KEY: ${ASSEMBLYAI_API_KEY:-}
       AI_ANALYSIS_ENABLED: ${AI_ANALYSIS_ENABLED:-false}
@@ -178,7 +181,8 @@ services:
     init: true
     environment:
       DATABASE_URL: *container-db-url
-      DATABASE_POOL_MAX: 3
+      # One connection holds the worker lock, one listens for new call data, three for the parallel AI jobs.
+      DATABASE_POOL_MAX: 6
       AI_ANALYSIS_ENABLED: ${AI_ANALYSIS_ENABLED:-false}
       XAI_API_KEY: ${XAI_API_KEY:-}
       XAI_BASE_URL: ${XAI_BASE_URL:-https://us.api.x.ai/v1}

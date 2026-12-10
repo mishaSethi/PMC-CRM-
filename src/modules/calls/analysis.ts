@@ -60,10 +60,23 @@ export type CallAnalysis = {
     bookedNotAnswered: number;
     /** Every call (incoming and outgoing) by result, each call in exactly one group, booked first. */
     all: { booked: number; answered: number; notAnswered: number; voicemail: number; noResult: number };
+    /** Average call-quality score (0–100) of the scored calls (AI coaching), null when none. */
+    quality: number | null;
+    qualityScored: number;
   };
   timeline: TimelinePoint[];
   lines: { name: string; calls: number; incoming: number; answered: number; missed: number; booked: number }[];
-  staff: { ref: string; name: string | null; answered: number; outgoing: number; booked: number }[];
+  staff: {
+    ref: string;
+    name: string | null;
+    answered: number;
+    outgoing: number;
+    booked: number;
+    /** Outgoing calls the patient did not pick up. (Missed incoming calls have no staff member in Xelion.) */
+    noPickup: number;
+    quality: number | null;
+    qualityScored: number;
+  }[];
 };
 
 /** Hours for a day or two, days up to about three months, months beyond that. */
@@ -102,7 +115,9 @@ export async function getCallAnalysis(
       select ${calls.id} as id, ${calls.startedAt} as started_at, ${calls.direction} as direction, ${calls.outcome} as outcome,
              ${calls.phoneLineName} as line, ${calls.xelionUserRef} as user_ref, ${calls.xelionUserName} as user_name,
              -- caller number in the same form as Semble's phone_search: national digits without the leading 0
-             regexp_replace(regexp_replace(coalesce(${calls.fromNumber}, ''), '\\D', '', 'g'), '^(44|0+)', '') as phone
+             regexp_replace(regexp_replace(coalesce(${calls.fromNumber}, ''), '\\D', '', 'g'), '^(44|0+)', '') as phone,
+             -- call-quality score from AI coaching (null when not scored)
+             (select k.quality_score from call_coaching k where k.call_id = ${calls.id} and k.status = 'completed') as quality
       from ${calls}
       where ${where}
     ),
@@ -167,7 +182,9 @@ export async function getCallAnalysis(
             'notAnswered', count(*) filter (where not booked and outcome = 'missed'),
             'voicemail', count(*) filter (where not booked and outcome = 'voicemail'),
             'noResult', count(*) filter (where not booked and outcome not in ('answered', 'missed', 'voicemail'))
-          )
+          ),
+          'quality', round(avg(quality)),
+          'qualityScored', count(quality)
         ) from x
       ),
       'timeline', (
@@ -194,7 +211,10 @@ export async function getCallAnalysis(
           select user_ref as ref, max(user_name) as name,
                  count(*) filter (where direction = 'inbound' and outcome = 'answered') as answered,
                  count(*) filter (where direction = 'outbound') as outgoing,
-                 count(*) filter (where booked and outcome = 'answered') as booked
+                 count(*) filter (where booked and outcome = 'answered') as booked,
+                 count(*) filter (where direction = 'outbound' and outcome = 'missed') as "noPickup",
+                 round(avg(quality)) as quality,
+                 count(quality) as "qualityScored"
           from x where user_ref is not null group by user_ref
         ) t
       )

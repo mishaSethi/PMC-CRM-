@@ -48,6 +48,14 @@ function watchErrors(page: Page): string[] {
   return errors;
 }
 
+/** The cell under the column headed `header` in the first table row. */
+async function firstRowCell(page: Page, header: string) {
+  const headers = await page.locator("table thead th").allInnerTexts();
+  const i = headers.findIndex((h) => h.trim().toLowerCase() === header.toLowerCase());
+  expect(i, `column "${header}"`).toBeGreaterThanOrEqual(0);
+  return page.locator("table tbody tr").first().locator("td").nth(i);
+}
+
 /** The page has finished streaming: no full-page loader left. */
 async function settled(page: Page) {
   await expect(page.locator('[role="status"][class*="min-h-[60vh]"]')).toHaveCount(0, { timeout: 20_000 });
@@ -179,13 +187,13 @@ test.describe("signed in", () => {
 
     // Next page shows different calls
     const firstBefore = await rows.first().innerText();
-    const next = page.getByRole("link", { name: "Next" });
+    const next = page.getByRole("link", { name: "Next", exact: true });
     if (await next.count()) {
       await next.click();
       await expect(page).toHaveURL(/page=2/);
       await settled(page);
       expect(await rows.first().innerText()).not.toBe(firstBefore);
-      await page.getByRole("link", { name: "Previous" }).click();
+      await page.getByRole("link", { name: "Previous", exact: true }).click();
       await settled(page);
     }
 
@@ -228,7 +236,7 @@ test.describe("signed in", () => {
     await page.getByRole("link", { name: /^No callback/ }).first().click();
     await expect(page).toHaveURL(/callback=none/);
     await settled(page);
-    const status = page.locator("table tbody tr").first().locator("td").nth(4);
+    const status = await firstRowCell(page, "Callback");
     if (parts[3] > 0) await expect(status).toContainText(/No callback|Number withheld/);
 
     // Hovering the status shows the log.
@@ -268,7 +276,7 @@ test.describe("signed in", () => {
     await settled(page);
     const rows = page.locator("table tbody tr");
     await expect(rows.first()).toBeVisible();
-    const next = page.getByRole("link", { name: "Next" });
+    const next = page.getByRole("link", { name: "Next", exact: true });
     if (await next.count()) {
       await next.first().click();
       await expect(page).toHaveURL(/page=2/);
@@ -332,6 +340,150 @@ test.describe("signed in", () => {
     await page.getByRole("button", { name: "Create team" }).click();
     await expect(page).toHaveURL(/\/settings\/teams\/new/);
     expect(errors).toEqual([]);
+  });
+
+  test("all calls: page size, jump to a range and number search", async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto("/calls?period=90d");
+    await settled(page);
+    const rows = page.locator("table tbody tr");
+    await expect(rows.first()).toBeVisible();
+
+    await page.getByLabel("Calls per page").selectOption("100");
+    await expect(page).toHaveURL(/size=100/);
+    await settled(page);
+    expect(await rows.count()).toBeGreaterThan(50);
+
+    const jump = page.getByLabel("Jump to a range of calls");
+    if (await jump.count()) {
+      const first = await rows.first().innerText();
+      await jump.selectOption("3");
+      await expect(page).toHaveURL(/page=3/);
+      await settled(page);
+      expect(await rows.first().innerText()).not.toBe(first);
+    }
+
+    // Search by the last digits of a number shown in the list; size is kept.
+    const number = (await rows.first().innerText()).match(/\+?\d[\d ]{8,}\d/)?.[0].replace(/\D/g, "").slice(-6);
+    if (number) {
+      await page.getByLabel("Search number or name").fill(number);
+      await page.getByRole("button", { name: "Apply" }).click();
+      await expect(page).toHaveURL(new RegExp(`q=${number}`));
+      await expect(page).toHaveURL(/size=100/);
+      await settled(page);
+      await expect(rows.first()).toContainText(number.slice(-3));
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test("missed calls: one row per number, with the count and the call history", async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto("/calls/missed?period=30d&size=1000");
+    await settled(page);
+    // No number is listed twice.
+    const numbers = await page.locator('table tbody tr a[href*="caller="]').evaluateAll((as) => as.map((a) => new URL((a as HTMLAnchorElement).href).searchParams.get("caller")));
+    const perRow = await page.locator("table tbody tr").evaluateAll((trs) => trs.map((tr) => tr.querySelector('a[href*="caller="]') && new URL((tr.querySelector('a[href*="caller="]') as HTMLAnchorElement).href).searchParams.get("caller")));
+    const keys = perRow.filter(Boolean);
+    expect(new Set(keys).size).toBe(keys.length);
+    test.skip(numbers.length === 0, "No missed calls with a number in this period");
+
+    // A repeated caller shows "N Times Missed"; its popup lists that many attempts.
+    const badge = page.getByRole("link", { name: /^\d+ Times Missed$/ }).first();
+    if (await badge.count()) {
+      const n = Number((await badge.innerText()).match(/\d+/)![0]);
+      await badge.hover();
+      await expect(page.getByRole("tooltip")).toContainText(`${n} missed calls from this number`);
+      await badge.click();
+      const dialog = page.getByRole("dialog", { name: "Call history" });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByText(/^Attempt \d+$/)).toHaveCount(n);
+      await expect(dialog.getByText("All calls with this number")).toBeVisible();
+      await dialog.getByRole("link", { name: "Close" }).click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test("missed calls: callback select filter", async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto("/calls/missed?period=30d");
+    await settled(page);
+    await page.getByLabel("Callback").selectOption("called_back");
+    await page.getByRole("button", { name: "Apply" }).click();
+    await expect(page).toHaveURL(/callback=called_back/);
+    await settled(page);
+    if ((await page.locator("table tbody tr").first().locator("td").count()) > 1) await expect(await firstRowCell(page, "Callback")).toContainText(/Called back/);
+    expect(errors).toEqual([]);
+  });
+
+  test("semble bookings: status, period and clinician filters", async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto("/semble/bookings");
+    await settled(page);
+    await page.locator('select[name="state"]').selectOption("cancelled");
+    await page.locator('select[name="period"]').selectOption({ index: 1 });
+    await page.locator('input[name="q"]').press("Enter");
+    await expect(page).toHaveURL(/state=cancelled/);
+    await expect(page).toHaveURL(/period=/);
+    await settled(page);
+    const clinician = page.locator('select[name="clinician"] option').nth(1);
+    if (await clinician.count()) {
+      await page.locator('select[name="clinician"]').selectOption({ index: 1 });
+      await page.locator('input[name="q"]').press("Enter");
+      await expect(page).toHaveURL(/clinician=/);
+      await settled(page);
+    }
+    await expect(page.locator("h1")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("opportunities: period, reason filter, paging and call popup", async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto("/opportunities/normal");
+    await settled(page);
+    await page.getByRole("link", { name: "Last 90 days" }).click();
+    await expect(page).toHaveURL(/days=90/);
+    await settled(page);
+
+    const reason = page.locator('a[href*="reason="]').first();
+    if (await reason.count()) {
+      await reason.click();
+      await expect(page).toHaveURL(/reason=/);
+      await settled(page);
+      await page.getByRole("link", { name: "Clear reason filter" }).click();
+      await expect(page).not.toHaveURL(/reason=/);
+      await settled(page);
+    }
+    const next = page.getByRole("link", { name: "Next", exact: true });
+    if (await next.count()) {
+      await next.first().click();
+      await expect(page).toHaveURL(/page=2/);
+      await settled(page);
+    }
+    const call = page.getByRole("link", { name: "Call & transcript" }).first();
+    if (await call.count()) {
+      await call.click();
+      await expect(page).toHaveURL(/call=/);
+      await expect(page.getByRole("dialog")).toBeVisible();
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test("theme can be switched and is kept after reload", async ({ page }) => {
+    await page.goto("/dashboard");
+    await settled(page);
+    const toggle = page.getByRole("button", { name: /^Theme: .*Change theme$/ });
+    const before = await toggle.getAttribute("aria-label");
+    await toggle.click();
+    const options = page.getByRole("menuitemradio");
+    const target = before?.includes("dark") ? "Light" : "Dark";
+    await options.filter({ hasText: target }).click();
+    await page.reload();
+    await expect(page.getByRole("button", { name: new RegExp(`^Theme: ${target.toLowerCase()}`) })).toBeVisible();
+    // Put it back as it was.
+    await page.getByRole("button", { name: /^Theme: / }).click();
+    const original = before?.match(/^Theme: (\w+)/)?.[1] ?? "system";
+    await page.getByRole("menuitemradio").filter({ hasText: new RegExp(original, "i") }).click();
   });
 });
 

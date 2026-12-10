@@ -5,6 +5,9 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { CallDialog } from "@/components/calls/call-dialog";
 import { CompetitorLabel } from "@/components/competitors/competitor-label";
+import { MentionList } from "@/components/keywords/mention-list";
+import { MentionRingsChart } from "@/components/keywords/mention-rings-chart";
+import { AutoRefresh } from "@/components/ui/auto-refresh";
 import { PageHeader } from "@/components/page-header";
 import { DialogLoading } from "@/components/semble/patient-dialog";
 import { AccessDenied } from "@/components/settings/panel";
@@ -13,7 +16,17 @@ import { buttonClass } from "@/components/ui/styles";
 import { can, requireUser } from "@/lib/auth/dal";
 import { formatDateTime } from "@/lib/format";
 import { COMPETITOR_KINDS, SAID_BY, type CompetitorKind } from "@/modules/competitors/contract";
-import { competitorCoverage, listCompetitors, listMentions, MENTIONS_PAGE_SIZE, parseMentionFilters, type MentionRow } from "@/modules/competitors/service";
+import {
+  competitorCoverage,
+  competitorMentionStats,
+  listCompetitors,
+  listMentions,
+  MENTION_PERIODS,
+  MENTIONS_PAGE_SIZE,
+  parseMentionFilters,
+  type ClinicCount,
+  type MentionRow,
+} from "@/modules/competitors/service";
 import { getSettings } from "@/modules/settings/service";
 
 export const metadata: Metadata = { title: "Competitors" };
@@ -56,22 +69,79 @@ async function Competitors({ searchParams }: { searchParams: PageProps<"/keyword
   const highlight = one("mention");
   const openCall = one("call")?.slice(0, 40);
 
-  const [clinics, mentions, coverage] = await Promise.all([listCompetitors(user), listMentions(user, f), competitorCoverage()]);
-  if (!clinics || !mentions) return <AccessDenied />;
+  const [clinics, mentions, coverage, stats] = await Promise.all([listCompetitors(user, f.days), listMentions(user, f), competitorCoverage(), competitorMentionStats(user, f.days)]);
+  if (!clinics || !mentions || !stats) return <AccessDenied />;
 
   const href = (extra: Record<string, string | number | undefined>) => {
     const p = new URLSearchParams();
-    const base = { competitor: f.competitor, kind: f.kind, page: f.page > 1 ? f.page : undefined, ...extra };
+    const base = { days: f.days === 30 ? undefined : (f.days ?? "all"), competitor: f.competitor, kind: f.kind, page: f.page > 1 ? f.page : undefined, ...extra };
     for (const [k, v] of Object.entries(base)) if (v !== undefined && v !== "") p.set(k, String(v));
     const s = p.toString();
     return s ? `/keywords/competitors?${s}` : "/keywords/competitors";
   };
   const selected = clinics.find((c) => c.id === f.competitor);
   const pages = Math.max(1, Math.ceil(mentions.total / MENTIONS_PAGE_SIZE));
+  const period = MENTION_PERIODS.find((p) => p.days === f.days) ?? MENTION_PERIODS[1];
+  const clinicRow = (c: ClinicCount) => ({
+    key: c.key,
+    name: c.name,
+    mentions: c.mentions,
+    detail: c.kind === "competitor" ? null : COMPETITOR_KINDS[c.kind],
+    href: href({ competitor: c.competitorId, kind: undefined, page: undefined }) + "#mentions",
+  });
   const kinds: [CompetitorKind | undefined, string][] = [[undefined, "All mentions"], ...(Object.entries(COMPETITOR_KINDS) as [CompetitorKind, string][])];
 
   return (
     <div className="space-y-6">
+      {/* New calls are checked for other clinics by the CRM worker as they are transcribed: keep the figures current. */}
+      <AutoRefresh seconds={60} />
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium text-slate-500">Mentions in</span>
+        <div className="flex rounded-lg bg-slate-100 p-0.5 text-xs font-medium">
+          {MENTION_PERIODS.map((p) => (
+            <Link
+              key={p.label}
+              href={href({ days: p.days === 30 ? undefined : (p.days ?? "all"), page: undefined })}
+              aria-current={p === period ? "true" : undefined}
+              className={clsx("rounded-md px-2.5 py-1 transition", p === period ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800")}
+            >
+              {p.days ? `Last ${p.label}` : p.label}
+            </Link>
+          ))}
+        </div>
+      </div>
+
+      <section className="grid gap-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:grid-cols-[minmax(0,300px)_minmax(0,1fr)_minmax(0,1fr)]">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900">Clinic mentions</h2>
+          <p className="mt-0.5 text-xs text-slate-500">Each call counts once per clinic. Hover a segment for its figures.</p>
+          <div className="mt-4 flex justify-center">
+            <MentionRingsChart
+              title="Clinic mentions"
+              emptyText="No other clinics named yet"
+              groups={[
+                { label: "Competitors", color: COMPETITOR_COLOR, items: stats.competitors },
+                { label: "Other clinics", color: OTHER_COLOR, items: stats.others },
+              ]}
+            />
+          </div>
+        </div>
+        <MentionList
+          title="Competitors"
+          note="Private providers the caller used, is comparing or could go to instead"
+          rows={stats.competitors.map(clinicRow)}
+          color={COMPETITOR_COLOR}
+          empty="No competitors named in this period."
+        />
+        <MentionList
+          title="Other clinics named"
+          note="The caller's own GP or NHS service, their workplace, or another clinic"
+          rows={stats.others.map(clinicRow)}
+          color={OTHER_COLOR}
+          empty="No other clinics named in this period."
+        />
+      </section>
+
       <p className="text-sm text-slate-500">
         {coverage.checked.toLocaleString("en-GB")} transcribed call{coverage.checked === 1 ? "" : "s"} checked
         {coverage.waiting > 0 && <> · {coverage.waiting.toLocaleString("en-GB")} waiting (checked automatically by Grok once AI analysis is switched on)</>}
@@ -123,7 +193,7 @@ async function Competitors({ searchParams }: { searchParams: PageProps<"/keyword
         ))}
       </div>
 
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <section id="mentions" className="scroll-mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <header className="border-b border-slate-100 px-5 py-3">
           <h2 className="text-sm font-semibold text-slate-900">
             {mentions.total.toLocaleString("en-GB")} mention{mentions.total === 1 ? "" : "s"}
@@ -233,6 +303,10 @@ async function Competitors({ searchParams }: { searchParams: PageProps<"/keyword
     </div>
   );
 }
+
+/** Competitors in the clinic's alert colour (as negative services); other clinics in the main chart colour. */
+const COMPETITOR_COLOR = "var(--chart-negative)";
+const OTHER_COLOR = "var(--chart-service)";
 
 /** "1985-01-04" → "04/01/1985". */
 function formatDob(d: string) {
