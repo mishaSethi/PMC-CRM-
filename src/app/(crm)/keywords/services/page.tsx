@@ -1,7 +1,5 @@
-import clsx from "clsx";
 import { Stethoscope } from "lucide-react";
 import type { Metadata } from "next";
-import Link from "next/link";
 import { Suspense } from "react";
 import { MentionList, type MentionListRow } from "@/components/keywords/mention-list";
 import { MentionRingsChart } from "@/components/keywords/mention-rings-chart";
@@ -10,7 +8,12 @@ import { AccessDenied } from "@/components/settings/panel";
 import { AutoRefresh } from "@/components/ui/auto-refresh";
 import { PageLoader } from "@/components/ui/page-loader";
 import { can, requireUser } from "@/lib/auth/dal";
-import { listServices, MENTION_PERIODS, serviceMentionStats, type ServiceCount } from "@/modules/keywords/service";
+import { listServices, serviceMentionStats, type ServiceCount } from "@/modules/keywords/service";
+import { getSettings } from "@/modules/settings/service";
+import { DateRangePicker } from "@/components/calls/date-range-picker";
+import { rangeBounds, rangeLabel, rangeParams } from "@/lib/date-range";
+import { pageRange } from "@/lib/date-range-server";
+import { todayIn } from "@/lib/dates";
 
 export const metadata: Metadata = { title: "Services" };
 
@@ -38,10 +41,13 @@ export default function ServicesPage({ searchParams }: PageProps<"/keywords/serv
 async function ServicesSection({ searchParams }: { searchParams: PageProps<"/keywords/services">["searchParams"] }) {
   const user = await requireUser();
   if (!can(user, "keywords.read")) return <AccessDenied />;
-  const sp = await searchParams;
-  const raw = Array.isArray(sp.days) ? sp.days[0] : sp.days;
-  const period = MENTION_PERIODS.find((p) => (p.days === null ? raw === "all" : String(p.days) === raw)) ?? MENTION_PERIODS[1];
-  const [groups, stats] = await Promise.all([listServices(), serviceMentionStats(period.days)]);
+  const [sp, settings] = await Promise.all([searchParams, getSettings()]);
+  // The CRM-wide date range: calls made in it (URL, else the one chosen in another module, else the last 30 days).
+  const timeZone = settings["general.timezone"];
+  const today = todayIn(timeZone);
+  const range = await pageRange(sp, { period: "30d" });
+  const periodText = rangeLabel(range);
+  const [groups, stats] = await Promise.all([listServices(), serviceMentionStats(rangeBounds(range, today, timeZone))]);
   const countOf = new Map(stats.offered.filter((s) => s.serviceId).map((s) => [s.serviceId!, s.mentions]));
   const total = groups.reduce((n, g) => n + g.items.length, 0);
   const { totals } = stats;
@@ -53,18 +59,7 @@ async function ServicesSection({ searchParams }: { searchParams: PageProps<"/key
 
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium text-slate-500">Mentions in</span>
-        <div className="flex rounded-lg bg-slate-100 p-0.5 text-xs font-medium">
-          {MENTION_PERIODS.map((p) => (
-            <Link
-              key={p.label}
-              href={p.days === 30 ? "/keywords/services" : `/keywords/services?days=${p.days ?? "all"}`}
-              aria-current={p === period ? "true" : undefined}
-              className={clsx("rounded-md px-2.5 py-1 transition", p === period ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800")}
-            >
-              {p.days ? `Last ${p.label}` : p.label}
-            </Link>
-          ))}
-        </div>
+        <DateRangePicker value={rangeParams(range)} label={periodText} today={today} heading="" />
         <span className="text-xs text-slate-500">
           · {totals.callsChecked.toLocaleString("en-GB")} transcribed calls checked, {totals.callsWithServices.toLocaleString("en-GB")} discussed a service
           {totals.waiting > 0 && `, ${totals.waiting.toLocaleString("en-GB")} waiting to be checked`}
@@ -107,7 +102,7 @@ async function ServicesSection({ searchParams }: { searchParams: PageProps<"/key
       ) : (
         <div className="space-y-4">
           <p className="text-sm text-slate-500">
-            The clinic&apos;s services · {groups.length} categories · {total} services · figures are mentions in {period.days ? `the last ${period.label}` : "all time"}
+            The clinic&apos;s services · {groups.length} categories · {total} services · figures are mentions in {periodText}
           </p>
           <div className="grid items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
             {groups.map((g, i) => (

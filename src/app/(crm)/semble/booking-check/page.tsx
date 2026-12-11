@@ -1,4 +1,5 @@
 import clsx from "clsx";
+import { withStoredRange } from "@/lib/date-range-server";
 import { ArrowDownLeft, ArrowUpRight, CalendarSearch } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -54,7 +55,7 @@ async function BookingCheck({ searchParams }: { searchParams: PageProps<"/semble
   const [sp, settings] = await Promise.all([searchParams, getSettings()]);
   const timeZone = settings["general.timezone"];
   const one = (k: string) => (Array.isArray(sp[k]) ? sp[k][0] : sp[k]);
-  const period = parseCallFilters(sp, { period: "30d" });
+  const period = parseCallFilters(await withStoredRange(sp), { period: "30d" });
   const verdict = ORDER.find((v) => v === one("verdict"));
   const page = period.page;
   const openCall = one("call")?.slice(0, 40) || undefined;

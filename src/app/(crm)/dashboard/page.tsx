@@ -1,79 +1,22 @@
 import clsx from "clsx";
-import {
-  Activity,
-  CalendarCheck,
-  Database,
-  type LucideIcon,
-  MapPin,
-  PhoneCall,
-  PhoneIncoming,
-  PhoneMissed,
-  Plug,
-  Target,
-  Users,
-} from "lucide-react";
+import { Database, type LucideIcon, Plug } from "lucide-react";
 import type { Metadata } from "next";
-import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { ActivityChart } from "@/components/dashboard/activity-chart";
+import { CallsView } from "@/components/calls/calls-view";
+import { DashboardOverview } from "@/components/dashboard/dashboard-overview";
 import { PageLoader } from "@/components/ui/page-loader";
-import { AutoRefresh } from "@/components/ui/auto-refresh";
-import { can, requireUser } from "@/lib/auth/dal";
+import { requireUser } from "@/lib/auth/dal";
+import { withStoredRange } from "@/lib/date-range-server";
 import { getEnv } from "@/lib/env";
-import { formatDateTime } from "@/lib/format";
-import { callsScope } from "@/modules/calls/service";
-import { getDashboardFigures, parseRange, PRIORITY_OPPORTUNITY_DAYS, RANGES, type Range } from "@/modules/dashboard/service";
+import { callsScope, parseCallFilters } from "@/modules/calls/service";
+import { resolveSearch } from "@/modules/search-tokens/service";
 import { getSettings } from "@/modules/settings/service";
 import { getSetupStatus } from "@/modules/system/setup-status";
-import { PhoneNumber } from "@/components/calls/click-to-call";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
-/* ---------- summary cards ---------- */
-
-type SummaryKey = "total" | "answered" | "missed" | "priority" | "booked";
-const SUMMARY: { label: string; icon: LucideIcon; key: SummaryKey; href: string }[] = [
-  { label: "Total calls", icon: PhoneCall, key: "total", href: "/calls/analysis" },
-  { label: "Answered calls", icon: PhoneIncoming, key: "answered", href: "/calls/analysis?direction=inbound&outcome=answered" },
-  { label: "Missed calls", icon: PhoneMissed, key: "missed", href: "/calls/missed" },
-  // Priority missed opportunities: answered calls that did not book, AI score 70+ (same as that page).
-  { label: "Priority missed opportunities", icon: Target, key: "priority", href: "/opportunities/priority" },
-  { label: "Appointments booked", icon: CalendarCheck, key: "booked", href: "/calls" },
-];
-
-function SummaryCard({ label, icon: Icon, value, note, href }: { label: string; icon: LucideIcon; value?: number; note: string; href?: string }) {
-  const body = (
-    <>
-      <div className="flex items-center gap-2">
-        <Icon className={"size-4 shrink-0 text-brand-600"} aria-hidden />
-        <p className="truncate text-sm font-medium text-slate-600" title={label}>
-          {label}
-        </p>
-      </div>
-      {value === undefined ? (
-        <p className="mt-3 text-2xl font-semibold tracking-tight text-slate-300" aria-label="No data yet">
-          —
-        </p>
-      ) : (
-        <p className="mt-3 text-2xl font-semibold tracking-tight tabular-nums text-slate-900">{value.toLocaleString("en-GB")}</p>
-      )}
-      <p className="mt-0.5 truncate text-xs text-slate-500">{note}</p>
-    </>
-  );
-  return href ? (
-    <Link
-      href={href}
-      className="group rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-brand-300 hover:shadow-md focus-visible:outline-2 focus-visible:outline-brand-600"
-    >
-      {body}
-    </Link>
-  ) : (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">{body}</div>
-  );
-}
-
-/* ---------- generic card + empty state ---------- */
+/* ---------- generic card ---------- */
 
 function Card({
   title,
@@ -100,17 +43,6 @@ function Card({
       </div>
       <div className="p-5">{children}</div>
     </section>
-  );
-}
-
-function EmptyState({ icon: Icon, text }: { icon: LucideIcon; text: string }) {
-  return (
-    <div className="flex flex-col items-center justify-center py-8 text-center">
-      <span className="flex size-12 items-center justify-center rounded-full bg-slate-100">
-        <Icon className="size-5 text-slate-400" aria-hidden />
-      </span>
-      <p className="mt-3 max-w-xs text-sm text-slate-500">{text}</p>
-    </div>
   );
 }
 
@@ -216,7 +148,7 @@ async function Greeting() {
 }
 
 function GreetingFallback() {
-  return <GreetingShell date={" "}>Dashboard</GreetingShell>;
+  return <GreetingShell date={" "}>Dashboard</GreetingShell>;
 }
 
 function GreetingShell({ date, live, children }: { date: string; live?: boolean; children: React.ReactNode }) {
@@ -239,13 +171,13 @@ function GreetingShell({ date, live, children }: { date: string; live?: boolean;
   );
 }
 
-const fmt = (n: number) => n.toLocaleString("en-GB");
-const pct = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : "—");
-
-/** Every figure below comes from the calls imported from Xelion, limited to what the user may see. */
-async function LiveFigures({ searchParams }: { searchParams: PageProps<"/dashboard">["searchParams"] }) {
-  await connection();
-  const [user, sp, settings] = await Promise.all([requireUser(), searchParams, getSettings()]);
+/**
+ * The filters, every CRM figure for the matching calls (the former Call Analysis
+ * merged with the dashboard's own figures) and the call / staff member popups.
+ * Every figure comes from the calls imported from Xelion, limited to what the user may see.
+ */
+async function DashboardSection({ searchParams }: { searchParams: PageProps<"/dashboard">["searchParams"] }) {
+  const user = await requireUser();
   const scope = callsScope(user);
   if (!scope) {
     return (
@@ -254,157 +186,79 @@ async function LiveFigures({ searchParams }: { searchParams: PageProps<"/dashboa
       </div>
     );
   }
-  const tz = settings["general.timezone"];
-  const range: Range = parseRange(sp.range);
-  const r = RANGES[range];
-  const { summary, activity, locations, staff, missed, priority } = await getDashboardFigures(user.id, scope, range, tz);
-  // Bookings come from Semble, so only users who may see Semble data get the figure.
-  const seesBookings = can(user, "semble.read");
-  const values: Record<SummaryKey, number | undefined> = {
-    total: summary.total,
-    answered: summary.answered,
-    missed: summary.missed,
-    priority,
-    booked: seesBookings ? summary.booked : undefined,
+  const [raw, settings] = await Promise.all([searchParams, getSettings()]);
+  // Search text is never kept in the URL: ?s=<code> stands for it.
+  const { sp, s } = await resolveSearch(user.id, "/dashboard", raw);
+  // The CRM-wide date range (URL, else the one chosen in another module, else the last 30 days).
+  const filters = parseCallFilters(await withStoredRange(sp));
+  const timeZone = settings["general.timezone"];
+  // Staff member details popup (?member=<Xelion user>) and call popup (?call=), keeping the page's filters.
+  const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+  const kept = new URLSearchParams();
+  for (const [k, v] of Object.entries(raw)) if (k !== "member" && k !== "call" && one(v)) kept.set(k, one(v)!);
+  const link = (extra: Record<string, string>) => {
+    const p = new URLSearchParams(kept);
+    for (const [k, v] of Object.entries(extra)) p.set(k, v);
+    const q = p.toString();
+    return q ? `/dashboard?${q}` : "/dashboard";
   };
-  const notes: Record<SummaryKey, string> = {
-    total: `${fmt(summary.incoming)} in · ${fmt(summary.outgoing)} out`,
-    answered: `${pct(summary.answered, summary.incoming)} of incoming`,
-    missed: `${pct(summary.missed, summary.incoming)} of incoming`,
-    priority: `Didn't book, AI score 70+ · last ${PRIORITY_OPPORTUNITY_DAYS} days`,
-    booked: seesBookings ? `${pct(summary.booked, summary.total)} of calls` : "No access to Semble",
-  };
-  const maxLoc = Math.max(1, ...locations.map((l) => l.incoming));
-
+  const member = one(raw.member)?.slice(0, 80) || undefined;
   return (
-    <>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-slate-600">
-          {r.description} · {fmt(summary.today)} calls today · {fmt(summary.uniqueCallers)} unique callers ·{" "}
-          {fmt(summary.withRecording)} recordings
-        </p>
-        <nav className="flex rounded-lg bg-slate-100 p-0.5 text-xs font-medium" aria-label="Time range">
-          {(Object.keys(RANGES) as Range[]).map((k) => (
-            <Link
-              key={k}
-              href={k === "day" ? "/dashboard" : `/dashboard?range=${k}`}
-              aria-current={k === range ? "page" : undefined}
-              className={clsx("rounded-md px-2.5 py-1", k === range ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800")}
-            >
-              {RANGES[k].label}
-            </Link>
-          ))}
-        </nav>
-      </div>
+    <div className="mb-10">
+      <CallsView
+        user={user}
+        scope={scope}
+        filters={filters}
+        timeZone={timeZone}
+        basePath="/dashboard"
+        search={s}
+        hideList
+        openCall={one(sp.call)?.slice(0, 40) || undefined}
+        insights={
+          <Suspense fallback={<OverviewSkeleton />}>
+            <DashboardOverview
+              user={user}
+              scope={scope}
+              filters={filters}
+              timeZone={timeZone}
+              search={s}
+              openMember={member}
+              memberHref={(ref) => link(ref ? { member: ref } : {})}
+              callHref={(id) => link({ call: id })}
+            />
+          </Suspense>
+        }
+      />
+    </div>
+  );
+}
 
-      <section aria-label="Summary" className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        {SUMMARY.map((s) => (
-          <SummaryCard
-            key={s.label}
-            label={s.label}
-            icon={s.icon}
-            href={s.key === "booked" && !seesBookings ? undefined : s.href}
-            value={values[s.key]}
-            note={notes[s.key]}
-          />
+function OverviewSkeleton() {
+  return (
+    <div className="space-y-6" aria-hidden>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+        {[0, 1, 2, 3, 4].map((i) => (
+          <div key={i} className="h-28 animate-pulse rounded-2xl bg-slate-100" />
         ))}
-      </section>
-
-      <div className="mb-6 grid gap-6 lg:grid-cols-3">
-        <Card title={`Incoming calls – ${r.description.toLowerCase()}`} icon={Activity} className="lg:col-span-2">
-          {summary.total === 0 ? (
-            <EmptyState icon={Activity} text="No calls in this period." />
-          ) : (
-            <ActivityChart data={activity} unit={r.unit} />
-          )}
-        </Card>
-
-        <Card title="Incoming calls by location" icon={MapPin}>
-          {locations.length === 0 ? (
-            <EmptyState icon={MapPin} text="No calls in this period." />
-          ) : (
-            <ul className="-mx-2 max-h-72 space-y-0.5 overflow-y-auto">
-              {locations.map((l) => (
-                <li key={l.name}>
-                  <Link href={`/calls/analysis?line=${encodeURIComponent(l.name)}`} className="group block rounded-lg px-2 py-1.5 transition hover:bg-slate-50">
-                    <div className="flex items-baseline justify-between gap-3 text-xs">
-                      <span className="truncate font-medium text-slate-700 group-hover:text-brand-700">{l.name}</span>
-                      <span className="shrink-0 tabular-nums">
-                        <span className="font-semibold text-slate-900">{fmt(l.incoming)}</span>
-                        <span className="text-slate-400"> · </span>
-                        <span className={l.missed > 0 ? "text-rose-600" : "text-slate-400"}>{fmt(l.missed)} missed</span>
-                      </span>
-                    </div>
-                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100">
-                      <div className="h-full rounded-full bg-brand-600" style={{ width: `${Math.max(1, (l.incoming / maxLoc) * 100)}%` }} aria-hidden />
-                    </div>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
       </div>
-
-      <div className="mb-8 grid gap-6 md:grid-cols-2">
-        <Card title="Staff handling calls" icon={Users} action={<Link href="/staff" className="text-xs font-medium text-brand-700">All staff</Link>}>
-          {staff.length === 0 ? (
-            <EmptyState icon={Users} text="No calls in this period." />
-          ) : (
-            <table className="w-full text-sm">
-              <thead className="text-left text-xs text-slate-500">
-                <tr>
-                  <th className="pb-2 font-medium">Xelion user</th>
-                  <th className="pb-2 text-right font-medium">Answered</th>
-                  <th className="pb-2 text-right font-medium">Outgoing</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {staff.map((u) => (
-                  <tr key={u.ref}>
-                    <td className="py-2 text-slate-800">{u.name ?? <span className="text-slate-500">(no name, id {u.ref})</span>}</td>
-                    <td className="py-2 text-right tabular-nums text-slate-700">{fmt(u.answered)}</td>
-                    <td className="py-2 text-right tabular-nums text-slate-700">{fmt(u.outgoing)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Card>
-
-        <Card title="Latest missed calls" icon={PhoneMissed} action={<Link href="/calls/missed" className="text-xs font-medium text-brand-700">View all</Link>}>
-          {missed.length === 0 ? (
-            <EmptyState icon={PhoneMissed} text="No missed calls." />
-          ) : (
-            <ul className="divide-y divide-slate-100 text-sm">
-              {missed.map((m) => (
-                <li key={m.id} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
-                  <span>
-                    <span className="font-medium tabular-nums text-slate-900">{m.fromNumber ? <PhoneNumber number={m.fromNumber} label={m.fromNumber} className="font-medium" /> : "Withheld"}</span>
-                    {m.line && <span className="ml-2 text-xs text-slate-500">{m.line}</span>}
-                  </span>
-                  <span className="whitespace-nowrap text-xs text-slate-500">{formatDateTime(m.startedAt, tz)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
+      <div className="grid gap-6 xl:grid-cols-5">
+        <div className="h-96 animate-pulse rounded-2xl bg-slate-100 xl:col-span-3" />
+        <div className="h-96 animate-pulse rounded-2xl bg-slate-100 xl:col-span-2" />
       </div>
-    </>
+    </div>
   );
 }
 
 export default function DashboardPage(props: PageProps<"/dashboard">) {
   return (
     <>
-      {/* New calls are imported every couple of minutes; keep the figures current while the page is open. */}
-      <AutoRefresh seconds={60} />
       <Suspense fallback={<GreetingFallback />}>
         <Greeting />
       </Suspense>
 
+      {/* Calls are imported every couple of minutes; the figures refresh themselves while the page is open. */}
       <Suspense fallback={<PageLoader />}>
-        <LiveFigures searchParams={props.searchParams} />
+        <DashboardSection searchParams={props.searchParams} />
       </Suspense>
 
       {/* Setup status */}

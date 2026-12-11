@@ -7,7 +7,7 @@ import { PatientId } from "@/components/semble/patient-id";
 import { AutoRefresh } from "@/components/ui/auto-refresh";
 import { inputClass, buttonClass } from "@/components/ui/styles";
 import { can, type CurrentUser } from "@/lib/auth/dal";
-import { startOfMonth, startOfWeek, todayIn } from "@/lib/dates";
+import { todayIn } from "@/lib/dates";
 import type { WaitBenchmarks, WaitCall } from "@/lib/call-wait";
 import { formatDateTime, formatGbp } from "@/lib/format";
 import {
@@ -41,7 +41,6 @@ import { CallsPager } from "./calls-pager";
 import { CallerHistoryDialog } from "./caller-history-dialog";
 import { listMissedCallers, type MissedGroup } from "@/modules/calls/missed-callers";
 import { WaitDetails } from "./wait-details";
-import { WaitingSummary, WaitingSummaryLoading } from "./waiting-summary";
 import { BookingCheckCell } from "@/components/appointments/booking-check-cell";
 import { compareCalls } from "@/modules/appointments/service";
 import { waitBenchmarks } from "@/modules/calls/waiting";
@@ -148,7 +147,7 @@ type Props = {
   scope: Scope;
   filters: CallFilters;
   timeZone: string;
-  basePath: "/calls" | "/calls/missed" | "/calls/analysis";
+  basePath: "/calls" | "/calls/missed" | "/dashboard";
   /** Missed Calls page: the outcome is fixed and not offered as a filter. */
   fixedOutcome?: "missed";
   /** All Calls page: the call analysis, shown under the filters in place of the summary tiles. */
@@ -163,7 +162,7 @@ type Props = {
   openCaller?: string;
   /** Code standing for the search text (?s=); the text itself is never put in a URL. */
   search?: string;
-  /** Call Analysis page: show the filters and analysis only, without the call list below. */
+  /** Dashboard: show the filters and the figures only, without the call list below. */
   hideList?: boolean;
 };
 
@@ -228,16 +227,6 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
     const qs = p.toString();
     return qs ? `/calls/missed?${qs}` : "/calls/missed";
   })();
-  // Quick period buttons above the figures: Today / This week / This month / Last 30 days.
-  const today = todayIn(timeZone);
-  const isRange = (from: string) => filters.period === "custom" && filters.from === from && filters.to === today;
-  const quick = [
-    // "" clears a parameter (empty values are left out of the link).
-    { label: "Today", period: "today", from: "", to: "", on: filters.period === "today" },
-    { label: "This week", period: "", from: startOfWeek(today), to: today, on: isRange(startOfWeek(today)) },
-    { label: "This month", period: "", from: startOfMonth(today), to: today, on: isRange(startOfMonth(today)) },
-    { label: "Last 30 days", period: "30d", from: "", to: "", on: filters.period === "30d" },
-  ];
   /** Opens (or, with undefined, closes) the patient popup, keeping the current filters and page. */
   const patientHref = (id: string | undefined) => query({ page: filters.page > 1 ? filters.page : undefined, patient: id });
   /** Opens (or closes) the call details popup the same way. */
@@ -251,23 +240,6 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
       <AutoRefresh seconds={30} />
       {(stats || missed) && (
       <div className="space-y-3">
-      {/* Quick periods for the figures below (the date range filter offers any other range). */}
-      <nav className="flex flex-wrap items-center gap-2" aria-label="Period for these figures">
-        <span className="text-xs font-medium text-slate-500">Show figures for</span>
-        <div className="flex rounded-lg bg-slate-100 p-0.5 text-xs font-medium">
-          {quick.map((q) => (
-            <Link
-              key={q.label}
-              href={query({ period: q.period, from: q.from, to: q.to })}
-              aria-current={q.on ? "true" : undefined}
-              className={clsx("rounded-md px-2.5 py-1 transition", q.on ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800")}
-            >
-              {q.label}
-            </Link>
-          ))}
-        </div>
-        <span className="text-xs text-slate-500">· {periodLabel(filters)}</span>
-      </nav>
       {missed ? (
         <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
           <Stat label="Missed calls" value={missed.missed} tone="rose" href={query({ callback: undefined })} active={!filters.callback} note="Show all missed calls" />
@@ -385,13 +357,6 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
           Reset
         </Link>
       </form>
-
-      {/* All Calls: caller waiting time for the same period and line (there is no separate Waiting Time page). */}
-      {basePath === "/calls" && !hideList && (
-        <Suspense fallback={<WaitingSummaryLoading />}>
-          <WaitingSummary user={user} scope={scope} filters={filters} timeZone={timeZone} benchmarks={waitUsual} callHref={(id) => callHref(id)} />
-        </Suspense>
-      )}
 
       {insights}
 

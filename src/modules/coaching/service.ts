@@ -1,6 +1,7 @@
 import "server-only";
 
-import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
+import type { Bounds } from "@/lib/date-range";
 import { getDb } from "@/db/client";
 import { callAnalyses, callCoaching, calls, staffCoachingSummaries, users, userXelionAccounts, type CallCoachingNotes, type QualityCheckKey } from "@/db/schema";
 import type { CurrentUser } from "@/lib/auth/dal";
@@ -68,7 +69,10 @@ function staffStats() {
 }
 
 /** Staff → Coaching: every staff member the user may see, with their coaching figures. */
-export async function listCoachingStaff(user: CurrentUser, scope: Scope) {
+/** Calls in the period (the CRM-wide date range). */
+const inPeriod = (b: Bounds) => and(b.start ? gte(calls.startedAt, b.start) : undefined, b.end ? lt(calls.startedAt, b.end) : undefined);
+
+export async function listCoachingStaff(user: CurrentUser, scope: Scope, b: Bounds = { start: null, end: null }) {
   const rows = await getDb()
     .select({
       ref: calls.xelionUserRef,
@@ -83,7 +87,7 @@ export async function listCoachingStaff(user: CurrentUser, scope: Scope) {
     .leftJoin(userXelionAccounts, eq(userXelionAccounts.xelionUserRef, calls.xelionUserRef))
     .leftJoin(users, eq(users.id, userXelionAccounts.userId))
     .leftJoin(staffCoachingSummaries, eq(staffCoachingSummaries.staffRef, calls.xelionUserRef))
-    .where(and(COACHABLE_CALL, scopeWhere(user, scope)))
+    .where(and(COACHABLE_CALL, scopeWhere(user, scope), inPeriod(b)))
     .groupBy(calls.xelionUserRef)
     .orderBy(sql`max(${calls.xelionUserName}) asc nulls last`);
   return rows.map((r) => ({ ...r, ref: r.ref! }));
@@ -117,9 +121,9 @@ function filterWhere(f: CallFilter): SQL | undefined {
 }
 
 /** One staff member's coaching page: figures, overall summary, recurring moment types and the coached calls. Null when not visible to the user. */
-export async function getStaffCoaching(user: CurrentUser, scope: Scope, ref: string, opts: { filter: CallFilter; page: number }) {
+export async function getStaffCoaching(user: CurrentUser, scope: Scope, ref: string, opts: { filter: CallFilter; page: number } & Partial<Bounds>) {
   const db = getDb();
-  const where = and(eq(calls.xelionUserRef, ref), COACHABLE_CALL, scopeWhere(user, scope));
+  const where = and(eq(calls.xelionUserRef, ref), COACHABLE_CALL, scopeWhere(user, scope), inPeriod({ start: opts.start ?? null, end: opts.end ?? null }));
   const [[stats], [summary]] = await Promise.all([
     db
       .select({ name: sql<string | null>`max(${calls.xelionUserName})`, crmUserName: sql<string | null>`max(${users.name})`, ...staffStats() })

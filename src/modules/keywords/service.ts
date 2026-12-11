@@ -1,5 +1,6 @@
 import "server-only";
 import { asc, sql } from "drizzle-orm";
+import type { Bounds } from "@/lib/date-range";
 import { getDb } from "@/db/client";
 import { services } from "@/db/schema";
 
@@ -17,14 +18,6 @@ export async function listServices(): Promise<ServiceGroup[]> {
   return [...groups.values()];
 }
 
-/** Period choices on the Services page (days back; null = all time). */
-export const MENTION_PERIODS = [
-  { days: 7, label: "7 days" },
-  { days: 30, label: "30 days" },
-  { days: 90, label: "90 days" },
-  { days: null, label: "All time" },
-] as const;
-
 export type ServiceCount = { kind: "offered" | "not_offered"; key: string; serviceId: string | null; name: string; category: string | null; mentions: number };
 
 export type ServiceMentionStats = {
@@ -41,9 +34,10 @@ export type ServiceMentionStats = {
  * on one call counts once, and checking a call again replaces its rows (see
  * keywords/detect), so the figures never double-count.
  */
-export async function serviceMentionStats(days: number | null): Promise<ServiceMentionStats> {
-  const since = days ? sql`m.call_started_at >= now() - make_interval(days => ${days})` : sql`true`;
-  const sinceCalls = days ? sql`c.started_at >= now() - make_interval(days => ${days})` : sql`true`;
+export async function serviceMentionStats(b: Bounds): Promise<ServiceMentionStats> {
+  // Calls in the period (see lib/date-range).
+  const since = sql`true ${b.start ? sql`and m.call_started_at >= ${b.start}` : sql``} ${b.end ? sql`and m.call_started_at < ${b.end}` : sql``}`;
+  const sinceCalls = sql`true ${b.start ? sql`and c.started_at >= ${b.start}` : sql``} ${b.end ? sql`and c.started_at < ${b.end}` : sql``}`;
   const db = getDb();
   const [counts, totals] = await Promise.all([
     db.execute(sql`

@@ -104,7 +104,8 @@ test.describe("signed in", () => {
     ["/leads", /Leads/],
     ["/calls", /All Calls|Calls/],
     ["/calls/missed", /Missed Calls/],
-    ["/calls/analysis", /Call Analysis/],
+    // Call Analysis is part of the Dashboard now: the old address redirects there.
+    ["/calls/analysis", /Good (morning|afternoon|evening)/],
     ["/keywords/services", /Service/],
     ["/keywords/competitors", /Competitor/],
     ["/opportunities/priority", /Opportunit/],

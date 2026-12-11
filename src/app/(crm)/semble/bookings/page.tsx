@@ -31,6 +31,9 @@ import { getSettings } from "@/modules/settings/service";
 import { PageLoader } from "@/components/ui/page-loader";
 import { SembleProfileLink } from "@/components/semble/semble-profile-link";
 import { PhoneNumber } from "@/components/calls/click-to-call";
+import { rangeDays } from "@/lib/date-range";
+import { storedRange } from "@/lib/date-range-server";
+import { todayIn } from "@/lib/dates";
 import { BookingSourceBadge } from "@/components/semble/booking-source-badge";
 
 export const metadata: Metadata = { title: "Semble Bookings" };
@@ -83,7 +86,15 @@ async function BookingsSection({ searchParams }: { searchParams: PageProps<"/sem
   const [raw, settings] = await Promise.all([searchParams, getSettings()]);
   const { sp, s } = await resolveSearch(user.id, "/semble/bookings", raw);
   const tz = settings["general.timezone"];
-  const f = parseBookingFilters(sp);
+  // Appointment dates follow the CRM-wide date range when this page is opened without its own
+  // dates or period (Upcoming, Next 7 days … stay available here, as bookings are often ahead).
+  const today = todayIn(tz);
+  const own = Boolean(sp.period || sp.from || sp.to || sp.patient);
+  const shared = own ? null : await storedRange();
+  const sharedDays = shared ? rangeDays(shared, today) : null;
+  const f = parseBookingFilters(
+    shared && sharedDays ? { ...sp, ...(shared.period === "all" ? { period: "all" } : { period: "custom", from: sharedDays.from ?? undefined, to: sharedDays.to ?? undefined }) } : sp,
+  );
   const view = (Array.isArray(sp.view) ? sp.view[0] : sp.view)?.slice(0, 100) || undefined;
   const [{ rows, total }, counts, options, forPatient] = await Promise.all([
     listBookings(f, tz),

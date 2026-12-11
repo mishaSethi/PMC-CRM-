@@ -46,8 +46,12 @@ const nextConfig: NextConfig = {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
   async redirects() {
-    // Waiting time is part of All Calls now; old links and bookmarks go there.
-    return [{ source: "/calls/waiting-time", destination: "/calls#waiting-time", permanent: false }];
+    return [
+      // Waiting time is part of All Calls now; old links and bookmarks go there.
+      { source: "/calls/waiting-time", destination: "/calls#waiting-time", permanent: false },
+      // Call Analysis is part of the Dashboard now; old links keep their filters (the query is passed on).
+      { source: "/calls/analysis", destination: "/dashboard", permanent: false },
+    ];
   },
   // Self-contained server bundle for the production Docker image (docker/Dockerfile).
   output: "standalone",

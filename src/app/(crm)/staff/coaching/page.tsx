@@ -13,6 +13,10 @@ import { formatDateTime } from "@/lib/format";
 import { coachingBacklog } from "@/modules/coaching/coach";
 import { coachingScope, listCoachingStaff } from "@/modules/coaching/service";
 import { getSettings } from "@/modules/settings/service";
+import { DateRangePicker } from "@/components/calls/date-range-picker";
+import { rangeBounds, rangeLabel, rangeParams, type Bounds } from "@/lib/date-range";
+import { pageRange } from "@/lib/date-range-server";
+import { todayIn } from "@/lib/dates";
 
 export const metadata: Metadata = { title: "Staff Coaching" };
 
@@ -50,13 +54,34 @@ async function Coaching({ searchParams }: { searchParams: PageProps<"/staff/coac
   if (!scope) return <AccessDenied />;
   const [sp, settings] = await Promise.all([searchParams, getSettings()]);
   const tz = settings["general.timezone"];
+  // The CRM-wide date range: coached calls made in it (URL, else the one chosen in another module, else all time).
+  const today = todayIn(tz);
+  const range = await pageRange(sp, { period: "all" });
+  const bounds = rangeBounds(range, today, tz);
   const staffRef = (Array.isArray(sp.staff) ? sp.staff[0] : sp.staff)?.trim();
-  if (staffRef) return <StaffCoachingView user={user} scope={scope} staffRef={staffRef} sp={sp} tz={tz} />;
-  return <Overview user={user} scope={scope} tz={tz} />;
+  const bar = (
+    <div className="mb-4 flex flex-wrap items-center gap-2">
+      <span className="text-xs font-medium text-slate-500">Calls in</span>
+      <DateRangePicker value={rangeParams(range)} label={rangeLabel(range)} today={today} heading="" />
+    </div>
+  );
+  if (staffRef)
+    return (
+      <>
+        {bar}
+        <StaffCoachingView user={user} scope={scope} staffRef={staffRef} sp={sp} tz={tz} bounds={bounds} rangeQs={rangeParams(range)} />
+      </>
+    );
+  return (
+    <>
+      {bar}
+      <Overview user={user} scope={scope} tz={tz} bounds={bounds} />
+    </>
+  );
 }
 
-async function Overview({ user, scope, tz }: { user: CurrentUser; scope: Scope; tz: string }) {
-  const [staff, backlog] = await Promise.all([listCoachingStaff(user, scope), coachingBacklog()]);
+async function Overview({ user, scope, tz, bounds }: { user: CurrentUser; scope: Scope; tz: string; bounds: Bounds }) {
+  const [staff, backlog] = await Promise.all([listCoachingStaff(user, scope, bounds), coachingBacklog()]);
 
   return (
     <div className="space-y-4">

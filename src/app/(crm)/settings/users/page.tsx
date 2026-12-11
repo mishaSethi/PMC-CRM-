@@ -57,7 +57,7 @@ async function Directory() {
   const tz = settings["general.timezone"];
   // Names and numbers open their calls, searched by code so they are not in the URL.
   const codes = await tokensFor(user.id, [...xelionUsers.map((u) => u.name), ...numbers.map((c) => c.number)]);
-  const callsFor = (text: string | null) => pathWith("/calls/analysis", { period: "all", s: codes.get((text ?? "").trim().slice(0, 100)) });
+  const callsFor = (text: string | null) => pathWith("/dashboard", { period: "all", s: codes.get((text ?? "").trim().slice(0, 100)) });
 
   return (
     <div className="space-y-6">

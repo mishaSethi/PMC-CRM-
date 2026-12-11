@@ -12,17 +12,15 @@ import { formatDateTime } from "@/lib/format";
 import { NOT_BOOKED_REASONS } from "@/modules/analysis/contract";
 import { listOpportunities } from "@/modules/analysis/service";
 import { PhoneNumber } from "@/components/calls/click-to-call";
+import { DateRangePicker } from "@/components/calls/date-range-picker";
+import { rangeBounds, rangeLabel, rangeParams } from "@/lib/date-range";
+import { pageRange } from "@/lib/date-range-server";
+import { todayIn } from "@/lib/dates";
 
 /**
  * Missed opportunities: answered calls that did not lead to a confirmed
  * booking, scored by the AI. Priority = score 70+, Normal = 40–69.
  */
-
-const PERIODS = [
-  { days: 7, label: "7 days" },
-  { days: 30, label: "30 days" },
-  { days: 90, label: "90 days" },
-];
 
 type Props = {
   user: CurrentUser;
@@ -35,16 +33,20 @@ type Props = {
 
 export async function OpportunitiesView({ user, basePath, min, max, sp, timeZone }: Props) {
   const one = (k: string) => (Array.isArray(sp[k]) ? sp[k]![0] : (sp[k] as string | undefined));
-  const days = PERIODS.some((p) => String(p.days) === one("days")) ? Number(one("days")) : 30;
+  // The CRM-wide date range: calls made in it (URL, else the one chosen in another module, else the last 30 days).
+  const today = todayIn(timeZone);
+  const range = await pageRange(sp, { period: "30d" });
+  const { start, end } = rangeBounds(range, today, timeZone);
+  const periodText = rangeLabel(range);
   const reason = one("reason") && one("reason")! in NOT_BOOKED_REASONS ? one("reason") : undefined;
   const page = Math.max(1, Number.parseInt(one("page") ?? "1", 10) || 1);
   const openCall = one("call")?.slice(0, 40);
-  const data = await listOpportunities(user, { min, max, days, reason, page });
+  const data = await listOpportunities(user, { min, max, start, end, reason, page });
   if (!data) return <AccessDenied />;
 
   const href = (extra: Record<string, string | number | undefined>) => {
     const p = new URLSearchParams();
-    for (const [k, v] of Object.entries({ days: days === 30 ? undefined : days, reason, page: page > 1 ? page : undefined, ...extra })) if (v !== undefined && v !== "") p.set(k, String(v));
+    for (const [k, v] of Object.entries({ ...rangeParams(range), reason, page: page > 1 ? page : undefined, ...extra })) if (v !== undefined && v !== "") p.set(k, String(v));
     const s = p.toString();
     return s ? `${basePath}?${s}` : basePath;
   };
@@ -54,19 +56,11 @@ export async function OpportunitiesView({ user, basePath, min, max, sp, timeZone
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-2">
-        {PERIODS.map((p) => (
-          <Link
-            key={p.days}
-            href={href({ days: p.days === 30 ? undefined : p.days, page: undefined })}
-            className={clsx("rounded-full px-3 py-1 text-sm font-medium ring-1 ring-inset", p.days === days ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-300 hover:bg-slate-50")}
-          >
-            Last {p.label}
-          </Link>
-        ))}
+        <DateRangePicker value={rangeParams(range)} label={periodText} today={today} heading="" />
       </div>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="text-sm font-semibold text-slate-900">Why answered calls did not book (last {days} days)</h2>
+        <h2 className="text-sm font-semibold text-slate-900">Why answered calls did not book ({periodText})</h2>
         <p className="mt-0.5 text-xs text-slate-500">All reasons the AI found on answered calls without a confirmed Semble booking. Click a reason to see those calls.</p>
         {data.reasons.length === 0 ? (
           <p className="mt-4 text-sm text-slate-500">No analysed calls yet. Calls are analysed once Grok is approved in Settings → Grok.</p>

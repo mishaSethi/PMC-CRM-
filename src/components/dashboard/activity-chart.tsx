@@ -33,16 +33,18 @@ function label(key: string, unit: "day" | "week" | "month", long = false): strin
 
 const CURRENT = { day: "Today", week: "This week", month: "This month" } as const;
 
-export function ActivityChart({ data, unit }: { data: ActivityPoint[]; unit: "day" | "week" | "month" }) {
+export function ActivityChart({ data, unit, endsNow = true }: { data: ActivityPoint[]; unit: "day" | "week" | "month"; /** False when the period ended in the past (no bar is still filling up). */ endsNow?: boolean }) {
   const [hover, setHover] = useState<number | null>(null);
   const rows = data.map((d) => ({ ...d, incoming: d.answered + d.missed + d.voicemail }));
   const n = rows.length;
+  /** The last bar is the current, unfinished period. */
+  const live = endsNow && n > 1;
   const max = niceMax(Math.max(0, ...rows.map((r) => r.incoming)));
   const ticks = [0, max / 2, max];
   const pct = (v: number) => (v / max) * 100;
 
   // Headline figures use complete periods only (the current one is still filling up).
-  const complete = n > 1 ? rows.slice(0, -1) : rows;
+  const complete = live ? rows.slice(0, -1) : rows;
   const avg = complete.length ? Math.round(complete.reduce((s, r) => s + r.incoming, 0) / complete.length) : 0;
   const busiest = complete.reduce<(typeof rows)[number] | null>((b, r) => (!b || r.incoming > b.incoming ? r : b), null);
 
@@ -92,7 +94,7 @@ export function ActivityChart({ data, unit }: { data: ActivityPoint[]; unit: "da
             {/* Bars */}
             <div className="absolute inset-0 flex items-end gap-[3px]">
               {rows.map((r, i) => {
-                const current = i === n - 1 && n > 1;
+                const current = live && i === n - 1;
                 return (
                   <div
                     key={r.key}
@@ -130,7 +132,7 @@ export function ActivityChart({ data, unit }: { data: ActivityPoint[]; unit: "da
               >
                 <p className="font-semibold text-slate-900">
                   {label(active.key, unit, true)}
-                  {hover === n - 1 && n > 1 && <span className="ml-1 font-normal text-slate-500">(so far)</span>}
+                  {live && hover === n - 1 && <span className="ml-1 font-normal text-slate-500">(so far)</span>}
                 </p>
                 <p className="text-[11px] text-slate-500">{rate(active)}</p>
                 <dl className="mt-2 space-y-1">
@@ -157,13 +159,13 @@ export function ActivityChart({ data, unit }: { data: ActivityPoint[]; unit: "da
                   {show && (
                     <span
                       className={`absolute top-0 whitespace-nowrap ${
-                        i === n - 1 && n > 1 ? "right-0" : i === 0 ? "left-0" : "left-1/2 -translate-x-1/2"
+                        live && i === n - 1 ? "right-0" : i === 0 ? "left-0" : "left-1/2 -translate-x-1/2"
                       } ${
                         // Phones: every other date only, so neighbouring labels do not run into each other.
                         i !== n - 1 && (i / labelEvery) % 2 === 1 ? "max-sm:hidden" : ""
                       }`}
                     >
-                      {i === n - 1 && n > 1 ? CURRENT[unit] : label(r.key, unit)}
+                      {live && i === n - 1 ? CURRENT[unit] : label(r.key, unit)}
                     </span>
                   )}
                 </span>

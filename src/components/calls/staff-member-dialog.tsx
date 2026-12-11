@@ -15,7 +15,7 @@ const fmt = (n: number) => n.toLocaleString("en-GB");
 const rate = (part: number, whole: number) => (whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : "—");
 
 /**
- * Staff member details on Call Analysis (?member=<Xelion user>): answered,
+ * Staff member details on the Dashboard (?member=<Xelion user>): answered,
  * booked, conversion, missed and call quality for the page's period and
  * filters, with each quality check's rate and the calls that scored lowest.
  */

@@ -36,7 +36,16 @@ export function leadScopeWhere(user: CurrentUser, scope: Scope): SQL | undefined
   return or(eq(leads.ownerId, user.id), isNull(leads.ownerId), inArray(leads.ownerId, teamUsers));
 }
 
-export type LeadFilters = { q?: string; owner?: "me" | "unassigned" | string; stage?: StageKey; view: "board" | "list"; page: number };
+export type LeadFilters = {
+  q?: string;
+  owner?: "me" | "unassigned" | string;
+  stage?: StageKey;
+  view: "board" | "list";
+  page: number;
+  /** The CRM-wide date range: leads whose caller rang (or was rung) in it. Null = open-ended. */
+  start?: Date | null;
+  end?: Date | null;
+};
 
 export function parseLeadFilters(sp: Record<string, string | string[] | undefined>): LeadFilters {
   const one = (k: string) => {
@@ -71,6 +80,11 @@ function filterWhere(user: CurrentUser, scope: Scope, f: LeadFilters): SQL | und
   else if (f.owner === "unassigned") parts.push(isNull(leads.ownerId));
   else if (f.owner) parts.push(eq(leads.ownerId, f.owner));
   if (f.stage) parts.push(eq(leads.stage, f.stage));
+  // A call with this caller in the period (calls.customer_key is the same last-10-digits number as leads.phone_tail).
+  if (f.start || f.end)
+    parts.push(
+      sql`exists (select 1 from calls c where c.customer_key = ${leads.phoneTail}${f.start ? sql` and c.started_at >= ${f.start}` : sql``}${f.end ? sql` and c.started_at < ${f.end}` : sql``})`,
+    );
   return and(...parts.filter(Boolean));
 }
 

@@ -1,4 +1,5 @@
 import { PhoneCall } from "lucide-react";
+import { withStoredRange } from "@/lib/date-range-server";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { CallsView } from "@/components/calls/calls-view";
@@ -36,5 +37,5 @@ async function AllCallsSection({ searchParams }: { searchParams: PageProps<"/cal
   // Search text is never kept in the URL: ?s=<code> stands for it.
   const { sp, s } = await resolveSearch(user.id, "/calls", raw);
   const patient = (Array.isArray(sp.patient) ? sp.patient[0] : sp.patient)?.slice(0, 100) || undefined;
-  return <CallsView user={user} scope={scope} filters={parseCallFilters(sp)} timeZone={settings["general.timezone"]} basePath="/calls" search={s} showBooking openPatient={patient} openCall={(Array.isArray(sp.call) ? sp.call[0] : sp.call)?.slice(0, 40) || undefined} />;
+  return <CallsView user={user} scope={scope} filters={parseCallFilters(await withStoredRange(sp))} timeZone={settings["general.timezone"]} basePath="/calls" search={s} showBooking openPatient={patient} openCall={(Array.isArray(sp.call) ? sp.call[0] : sp.call)?.slice(0, 40) || undefined} />;
 }

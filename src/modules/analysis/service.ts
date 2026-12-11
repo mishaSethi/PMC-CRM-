@@ -82,14 +82,14 @@ export type CallAnalysisRow = NonNullable<Awaited<ReturnType<typeof getAnalysis>
  * Missed opportunities: answered calls the AI analysed that did not lead to a
  * confirmed booking, with a score in [min, max]. Newest first.
  */
-export async function listOpportunities(user: CurrentUser, opts: { min: number; max: number; days: number; reason?: string; page: number }) {
+export async function listOpportunities(user: CurrentUser, opts: { min: number; max: number; start: Date | null; end: Date | null; reason?: string; page: number }) {
   const scope = callsScope(user);
   if (!scope) return null;
   const scopeSql = scopeWhere(user, scope);
   const where = sql`
     a.status = 'completed' and calls.outcome = 'answered' and m.call_id is null
     and a.opportunity_score between ${opts.min} and ${opts.max}
-    and calls.started_at >= now() - make_interval(days => ${opts.days})
+    ${opts.start ? sql`and calls.started_at >= ${opts.start}` : sql``} ${opts.end ? sql`and calls.started_at < ${opts.end}` : sql``}
     ${opts.reason ? sql`and a.primary_reason = ${opts.reason}` : sql``}
     ${scopeSql ? sql`and ${scopeSql}` : sql``}`;
   const db = getDb();
@@ -118,7 +118,7 @@ export async function listOpportunities(user: CurrentUser, opts: { min: number; 
       left join call_booking_matches m on m.call_id = calls.id,
       jsonb_array_elements(coalesce(a.result->'notBookedReasons', '[]'::jsonb)) r
       where a.status = 'completed' and calls.outcome = 'answered' and m.call_id is null
-        and calls.started_at >= now() - make_interval(days => ${opts.days})
+        ${opts.start ? sql`and calls.started_at >= ${opts.start}` : sql``} ${opts.end ? sql`and calls.started_at < ${opts.end}` : sql``}
         ${scopeSql ? sql`and ${scopeSql}` : sql``}
       group by 1 order by 2 desc
     `),

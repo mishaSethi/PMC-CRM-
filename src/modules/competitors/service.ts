@@ -1,6 +1,7 @@
 import "server-only";
 
 import { sql } from "drizzle-orm";
+import type { Bounds } from "@/lib/date-range";
 import { getDb } from "@/db/client";
 import { can, type CurrentUser } from "@/lib/auth/dal";
 import { resolveScope } from "@/lib/rbac/permissions";
@@ -49,10 +50,10 @@ const whereCalls = (user: CurrentUser) => {
 export type CompetitorSummary = { id: string; name: string; total: number; competitor: number; calls: number; lastAt: Date | null };
 
 /** Every clinic named on calls the user can see, most mentioned first. Null when the user cannot see calls. */
-export async function listCompetitors(user: CurrentUser, days: number | null = null): Promise<CompetitorSummary[] | null> {
+export async function listCompetitors(user: CurrentUser, b: Bounds = { start: null, end: null }): Promise<CompetitorSummary[] | null> {
   const where = whereCalls(user);
   if (!where) return null;
-  const since = days ? sql` and m.call_started_at >= now() - make_interval(days => ${days})` : sql``;
+  const since = sql` ${b.start ? sql`and m.call_started_at >= ${b.start}` : sql``} ${b.end ? sql`and m.call_started_at < ${b.end}` : sql``}`;
   const { rows } = await getDb().execute(sql`
     select co.id, co.name, count(*)::int as total, count(*) filter (where m.kind = 'competitor')::int as competitor,
       count(distinct m.call_id)::int as calls, max(m.call_started_at) as "lastAt"
@@ -68,27 +69,20 @@ export async function listCompetitors(user: CurrentUser, days: number | null = n
 export type MentionFilters = {
   competitor?: string;
   kind?: CompetitorKind;
-  /** Days back (MENTION_PERIODS); null = all time. */
-  days: number | null;
+  /** Calls in this period (the CRM-wide date range). */
+  start: Date | null;
+  end: Date | null;
   page: number;
 };
-
-/** Period choices on the Competitors page (days back; null = all time). */
-export const MENTION_PERIODS = [
-  { days: 7, label: "7 days" },
-  { days: 30, label: "30 days" },
-  { days: 90, label: "90 days" },
-  { days: null, label: "All time" },
-] as const;
 
 export function parseMentionFilters(sp: Record<string, string | string[] | undefined>): MentionFilters {
   const one = (k: string) => (Array.isArray(sp[k]) ? sp[k][0] : sp[k]);
   const competitor = one("competitor");
   const kind = one("kind");
   const page = Number(one("page"));
-  const days = one("days");
   return {
-    days: days === "all" ? null : (MENTION_PERIODS.find((p) => String(p.days) === days)?.days ?? 30),
+    start: null,
+    end: null,
     competitor: competitor && /^[0-9a-f-]{36}$/i.test(competitor) ? competitor : undefined,
     kind: (KINDS as readonly string[]).includes(kind ?? "") ? (kind as CompetitorKind) : undefined,
     page: Number.isInteger(page) && page > 0 && page < 10_000 ? page : 1,
@@ -126,7 +120,8 @@ export async function listMentions(user: CurrentUser, f: MentionFilters): Promis
   const conditions = [where];
   if (f.competitor) conditions.push(sql`m.competitor_id = ${f.competitor}`);
   if (f.kind) conditions.push(sql`m.kind = ${f.kind}`);
-  if (f.days) conditions.push(sql`m.call_started_at >= now() - make_interval(days => ${f.days})`);
+  if (f.start) conditions.push(sql`m.call_started_at >= ${f.start}`);
+  if (f.end) conditions.push(sql`m.call_started_at < ${f.end}`);
   const filter = sql.join(conditions, sql` and `);
   const db = getDb();
   const [list, count] = await Promise.all([
@@ -221,10 +216,10 @@ export type ClinicCount = { key: string; competitorId: string; name: string; kin
  * per call and clinic, see competitor_mentions), on the calls the user can see.
  * Null when the user cannot see calls.
  */
-export async function competitorMentionStats(user: CurrentUser, days: number | null): Promise<{ competitors: ClinicCount[]; others: ClinicCount[] } | null> {
+export async function competitorMentionStats(user: CurrentUser, b: Bounds): Promise<{ competitors: ClinicCount[]; others: ClinicCount[] } | null> {
   const where = whereCalls(user);
   if (!where) return null;
-  const since = days ? sql`m.call_started_at >= now() - make_interval(days => ${days})` : sql`true`;
+  const since = sql`true ${b.start ? sql`and m.call_started_at >= ${b.start}` : sql``} ${b.end ? sql`and m.call_started_at < ${b.end}` : sql``}`;
   const { rows } = await getDb().execute(sql`
     select co.id as competitor_id, co.name, (m.kind = 'competitor') as is_competitor,
       -- for other clinics, the role it was named in most often (own GP, workplace, other)

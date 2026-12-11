@@ -125,7 +125,7 @@ export async function PatientDialog({ sembleId, user, timeZone, closeHref }: { s
                 <p className="text-sm text-slate-700">
                   {calls.total.toLocaleString("en-GB")} call{calls.total === 1 ? "" : "s"} matched by phone number.{" "}
                   {p.phones[0] && (
-                    <Link href={pathWith("/calls/analysis", { period: "all", s: callsCode })} className="font-medium text-brand-700 hover:underline">
+                    <Link href={pathWith("/dashboard", { period: "all", s: callsCode })} className="font-medium text-brand-700 hover:underline">
                       See all calls
                     </Link>
                   )}

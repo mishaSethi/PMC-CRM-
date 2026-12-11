@@ -21,13 +21,16 @@ import {
   competitorMentionStats,
   listCompetitors,
   listMentions,
-  MENTION_PERIODS,
   MENTIONS_PAGE_SIZE,
   parseMentionFilters,
   type ClinicCount,
   type MentionRow,
 } from "@/modules/competitors/service";
 import { getSettings } from "@/modules/settings/service";
+import { DateRangePicker } from "@/components/calls/date-range-picker";
+import { rangeBounds, rangeLabel, rangeParams } from "@/lib/date-range";
+import { pageRange } from "@/lib/date-range-server";
+import { todayIn } from "@/lib/dates";
 
 export const metadata: Metadata = { title: "Competitors" };
 
@@ -64,24 +67,27 @@ async function Competitors({ searchParams }: { searchParams: PageProps<"/keyword
   if (!can(user, "keywords.read")) return <AccessDenied />;
   const [sp, settings] = await Promise.all([searchParams, getSettings()]);
   const timeZone = settings["general.timezone"];
-  const f = parseMentionFilters(sp);
+  // The CRM-wide date range: calls made in it (URL, else the one chosen in another module, else the last 30 days).
+  const today = todayIn(timeZone);
+  const range = await pageRange(sp, { period: "30d" });
+  const periodText = rangeLabel(range);
+  const f = { ...parseMentionFilters(sp), ...rangeBounds(range, today, timeZone) };
   const one = (k: string) => (Array.isArray(sp[k]) ? sp[k][0] : sp[k]);
   const highlight = one("mention");
   const openCall = one("call")?.slice(0, 40);
 
-  const [clinics, mentions, coverage, stats] = await Promise.all([listCompetitors(user, f.days), listMentions(user, f), competitorCoverage(), competitorMentionStats(user, f.days)]);
+  const [clinics, mentions, coverage, stats] = await Promise.all([listCompetitors(user, f), listMentions(user, f), competitorCoverage(), competitorMentionStats(user, f)]);
   if (!clinics || !mentions || !stats) return <AccessDenied />;
 
   const href = (extra: Record<string, string | number | undefined>) => {
     const p = new URLSearchParams();
-    const base = { days: f.days === 30 ? undefined : (f.days ?? "all"), competitor: f.competitor, kind: f.kind, page: f.page > 1 ? f.page : undefined, ...extra };
+    const base = { ...rangeParams(range), competitor: f.competitor, kind: f.kind, page: f.page > 1 ? f.page : undefined, ...extra };
     for (const [k, v] of Object.entries(base)) if (v !== undefined && v !== "") p.set(k, String(v));
     const s = p.toString();
     return s ? `/keywords/competitors?${s}` : "/keywords/competitors";
   };
   const selected = clinics.find((c) => c.id === f.competitor);
   const pages = Math.max(1, Math.ceil(mentions.total / MENTIONS_PAGE_SIZE));
-  const period = MENTION_PERIODS.find((p) => p.days === f.days) ?? MENTION_PERIODS[1];
   const clinicRow = (c: ClinicCount) => ({
     key: c.key,
     name: c.name,
@@ -97,18 +103,7 @@ async function Competitors({ searchParams }: { searchParams: PageProps<"/keyword
       <AutoRefresh seconds={60} />
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium text-slate-500">Mentions in</span>
-        <div className="flex rounded-lg bg-slate-100 p-0.5 text-xs font-medium">
-          {MENTION_PERIODS.map((p) => (
-            <Link
-              key={p.label}
-              href={href({ days: p.days === 30 ? undefined : (p.days ?? "all"), page: undefined })}
-              aria-current={p === period ? "true" : undefined}
-              className={clsx("rounded-md px-2.5 py-1 transition", p === period ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800")}
-            >
-              {p.days ? `Last ${p.label}` : p.label}
-            </Link>
-          ))}
-        </div>
+        <DateRangePicker value={rangeParams(range)} label={periodText} today={today} heading="" />
       </div>
 
       <section className="grid gap-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:grid-cols-[minmax(0,300px)_minmax(0,1fr)_minmax(0,1fr)]">

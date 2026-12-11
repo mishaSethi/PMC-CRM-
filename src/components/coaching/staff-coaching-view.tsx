@@ -15,6 +15,7 @@ import { ukNumber } from "@/lib/phone";
 import { coachCallAction, summariseStaffAction } from "@/modules/coaching/actions";
 import { SUMMARY_MIN_CALLS } from "@/modules/coaching/coach";
 import { MOMENT_TYPES } from "@/modules/coaching/contract";
+import type { Bounds } from "@/lib/date-range";
 import { CALL_FILTERS, COACHING_PAGE_SIZE, getStaffCoaching, type CallFilter, type StaffCoaching } from "@/modules/coaching/service";
 import { PhoneNumber } from "@/components/calls/click-to-call";
 
@@ -22,28 +23,46 @@ const num = (v: number) => v.toLocaleString("en-GB");
 const FILTERS = Object.keys(CALL_FILTERS) as CallFilter[];
 
 /** Staff → Coaching → one staff member (?staff=<Xelion user ref>): overall summary from their call history, then the coaching notes per call. */
-export async function StaffCoachingView({ user, scope, staffRef, sp, tz }: { user: CurrentUser; scope: Scope; staffRef: string; sp: Record<string, string | string[] | undefined>; tz: string }) {
+export async function StaffCoachingView({
+  user,
+  scope,
+  staffRef,
+  sp,
+  tz,
+  bounds,
+  rangeQs = {},
+}: {
+  user: CurrentUser;
+  scope: Scope;
+  staffRef: string;
+  sp: Record<string, string | string[] | undefined>;
+  tz: string;
+  /** Only calls in this period (the CRM-wide date range). */
+  bounds?: Bounds;
+  /** The period as URL parameters, kept in this view's links. */
+  rangeQs?: Record<string, string | undefined>;
+}) {
   const ref = staffRef.slice(0, 100);
   const one = (k: string) => (Array.isArray(sp[k]) ? sp[k][0] : sp[k]);
   const filter = FILTERS.find((f) => f === one("show")) ?? "all";
   const page = Math.max(1, Number.parseInt(one("page") ?? "1", 10) || 1);
   const openCall = one("call")?.slice(0, 40) || undefined;
 
-  const data = await getStaffCoaching(user, scope, ref, { filter, page });
+  const data = await getStaffCoaching(user, scope, ref, { filter, page, ...bounds });
   if (!data)
     return (
       <div className="space-y-3">
         <Link href="/staff/coaching" className="inline-flex items-center gap-1 text-sm font-medium text-slate-600 hover:text-brand-700">
           <ArrowLeft className="size-4" aria-hidden /> All staff
         </Link>
-        <p className="rounded-2xl border border-slate-200 bg-white px-6 py-10 text-center text-sm text-slate-500">No coaching found for this staff member.</p>
+        <p className="rounded-2xl border border-slate-200 bg-white px-6 py-10 text-center text-sm text-slate-500">No coached calls for this staff member in this period.</p>
       </div>
     );
   const { stats } = data;
   const name = stats.crmUserName ?? stats.name ?? `Xelion user ${ref}`;
   const href = (extra: Record<string, string | number | undefined>) => {
     const p = new URLSearchParams({ staff: ref });
-    for (const [k, v] of Object.entries({ show: filter === "all" ? undefined : filter, ...extra } as Record<string, string | number | undefined>)) if (v !== undefined && v !== "") p.set(k, String(v));
+    for (const [k, v] of Object.entries({ ...rangeQs, show: filter === "all" ? undefined : filter, ...extra } as Record<string, string | number | undefined>)) if (v !== undefined && v !== "") p.set(k, String(v));
     return `/staff/coaching?${p}`;
   };
   const callHref = (id: string | undefined) => href({ page: page > 1 ? page : undefined, call: id });

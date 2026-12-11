@@ -1,4 +1,5 @@
 import { PhoneMissed } from "lucide-react";
+import { withStoredRange } from "@/lib/date-range-server";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { CallsView } from "@/components/calls/calls-view";
@@ -35,6 +36,6 @@ async function MissedSection({ searchParams }: { searchParams: PageProps<"/calls
   const [raw, settings] = await Promise.all([searchParams, getSettings()]);
   // Search text is never kept in the URL: ?s=<code> stands for it.
   const { sp, s } = await resolveSearch(user.id, "/calls/missed", raw);
-  const filters = { ...parseCallFilters(sp, { period: "7d" }), outcome: "missed" as const, direction: "inbound" as const };
+  const filters = { ...parseCallFilters(await withStoredRange(sp), { period: "7d" }), outcome: "missed" as const, direction: "inbound" as const };
   return <CallsView user={user} scope={scope} filters={filters} timeZone={settings["general.timezone"]} basePath="/calls/missed" search={s} fixedOutcome="missed" openPatient={(Array.isArray(sp.patient) ? sp.patient[0] : sp.patient)?.slice(0, 40) || undefined} openCall={(Array.isArray(sp.call) ? sp.call[0] : sp.call)?.slice(0, 40) || undefined} openCaller={await callerKeyForCall(user, scope, sp.caller)} />;
 }

@@ -33,11 +33,15 @@ import { resolveSearch, tokenFor } from "@/modules/search-tokens/service";
 import { getSettings } from "@/modules/settings/service";
 import { SembleProfileLink } from "@/components/semble/semble-profile-link";
 import { PhoneNumber } from "@/components/calls/click-to-call";
+import { DateRangePicker } from "@/components/calls/date-range-picker";
+import { rangeBounds, rangeLabel, rangeParams } from "@/lib/date-range";
+import { pageRange } from "@/lib/date-range-server";
+import { todayIn } from "@/lib/dates";
 
 export const metadata: Metadata = { title: "Leads" };
 
 /** Call-list filters that old /leads links used (before Leads became its own module). */
-const CALL_FILTER_PARAMS = ["period", "outcome", "recording", "direction", "line", "from", "to"];
+const CALL_FILTER_PARAMS = ["outcome", "recording", "direction", "line"];
 
 export default function LeadsPage({ searchParams }: PageProps<"/leads">) {
   return (
@@ -108,13 +112,13 @@ async function LeadsSection({ searchParams }: { searchParams: PageProps<"/leads"
   // Shows "x min ago", so render per request.
   await io();
   const raw = await searchParams;
-  // Old links to the call list (e.g. from Settings → Xelion) go to Call Analysis.
+  // Old links to the call list (e.g. from Settings → Xelion) go to the Dashboard (which now holds the call analysis).
   if (CALL_FILTER_PARAMS.some((k) => raw[k] !== undefined)) {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(raw)) if (typeof v === "string" && k !== "q") p.set(k, v);
     const code = await tokenFor(user.id, typeof raw.q === "string" ? raw.q : undefined);
     if (code) p.set("s", code);
-    redirect(`/calls/analysis?${p}`);
+    redirect(`/dashboard?${p}`);
   }
   // Search text is never kept in the URL: ?s=<code> stands for it.
   const { sp, s } = await resolveSearch(user.id, "/leads", raw);
@@ -122,12 +126,15 @@ async function LeadsSection({ searchParams }: { searchParams: PageProps<"/leads"
   if (!scope) return <AccessDenied />;
   const [settings, owners] = await Promise.all([getSettings(), listAssignableUsers()]);
   const tz = settings["general.timezone"];
-  const f = parseLeadFilters(sp);
+  // The CRM-wide date range (URL, else the one chosen in another module, else all time).
+  const today = todayIn(tz);
+  const range = await pageRange(sp, { period: "all" });
+  const f: LeadFilters = { ...parseLeadFilters(sp), ...rangeBounds(range, today, tz) };
   const canEdit = resolveScope(user.permissions, "leads.update") !== null;
 
-  const href = (extra: Partial<Record<keyof LeadFilters, string | number | undefined>>) => {
+  const href = (extra: Partial<Record<keyof LeadFilters | "period" | "from" | "to", string | number | undefined>>) => {
     const p = new URLSearchParams();
-    const base = { s, owner: f.owner, view: f.view === "list" ? "list" : undefined, stage: f.stage, ...extra };
+    const base = { s, ...rangeParams(range), owner: f.owner, view: f.view === "list" ? "list" : undefined, stage: f.stage, ...extra };
     for (const [k, v] of Object.entries(base)) if (v !== undefined && v !== "") p.set(k, String(v));
     const qs = p.toString();
     return qs ? `/leads?${qs}` : "/leads";
@@ -171,6 +178,7 @@ async function LeadsSection({ searchParams }: { searchParams: PageProps<"/leads"
             </select>
           </label>
         )}
+        <DateRangePicker value={rangeParams(range)} label={rangeLabel(range)} today={today} />
         <button className={buttonClass("primary")}>Apply</button>
         <div className="ml-auto inline-flex rounded-lg ring-1 ring-inset ring-slate-300" role="group" aria-label="View">
           <Link href={href({ view: undefined, stage: undefined, page: undefined })} className={clsx("inline-flex items-center gap-1.5 rounded-l-lg px-3 py-2 text-sm font-medium", f.view === "board" ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-50")}>

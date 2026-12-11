@@ -13,7 +13,7 @@ import { pathWith, tokenFor } from "./service";
 /** Pages that may be searched, and filter values that are their default anyway. */
 const PAGES: Record<string, Record<string, string>> = {
   "/calls": { period: "30d" },
-  "/calls/analysis": { period: "30d" },
+  "/dashboard": { period: "30d" },
   "/calls/missed": { period: "7d" },
   "/leads": { view: "board" },
   "/staff": {},

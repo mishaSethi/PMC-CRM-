@@ -151,7 +151,7 @@ async function Directory({ searchParams }: { searchParams: PageProps<"/staff">["
                       <td className="px-4 py-3">
                         <div className="min-w-0">
                           <Link
-                            href={pathWith("/calls/analysis", { period: "all", s: callSearch.get((s.name ?? "").trim().slice(0, 100)) })}
+                            href={pathWith("/dashboard", { s: callSearch.get((s.name ?? "").trim().slice(0, 100)) })}
                             className="font-medium text-slate-900 hover:text-brand-700"
                           >
                             {name}
