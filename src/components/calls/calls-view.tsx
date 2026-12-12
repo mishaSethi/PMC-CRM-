@@ -923,7 +923,7 @@ function MissedPatient({ match, href, searchCode }: { match: PatientMatch | unde
 
 /** All Calls "Quality": the call's quality score (click for the five checks), or why there is none. */
 function QualityCell({ quality, href }: { quality: CallQuality | undefined; href: string }) {
-  if (!quality) return <span className="text-slate-400" title="Not scored: only answered calls of 30 seconds or more with a transcript are scored">—</span>;
+  if (!quality) return <span className="text-slate-400" title="Not scored yet: calls are scored once transcribed and coached (none of the five checks may have applied on a very short call)">—</span>;
   if (quality.state === "scored")
     return (
       <Link href={href} scroll={false} className="inline-flex rounded-full hover:opacity-80 hover:ring-2 hover:ring-brand-200" title={`${QUALITY_HELP} Click to see the checks.`}>

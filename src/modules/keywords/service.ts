@@ -58,7 +58,7 @@ export async function serviceMentionStats(b: Bounds): Promise<ServiceMentionStat
         (select count(distinct m.call_id)::int from service_mentions m where ${since}) as calls_with_services,
         (select count(*)::int from service_scans sc join calls c on c.id = sc.call_id where sc.status = 'completed' and ${sinceCalls}) as calls_checked,
         (select count(*)::int from call_transcripts t join calls c on c.id = t.call_id left join service_scans sc on sc.call_id = t.call_id
-          where t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 1 and sc.call_id is null and ${sinceCalls}) as waiting
+          where t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 0 and sc.call_id is null and ${sinceCalls}) as waiting
     `),
   ]);
   const rows = (counts.rows as { kind: string; key: string; service_id: string | null; name: string; category: string | null; mentions: number }[]).map((r) => ({

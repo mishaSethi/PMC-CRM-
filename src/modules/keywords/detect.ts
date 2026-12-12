@@ -21,7 +21,7 @@ const PROMPT_VERSION = "services-v2";
 
 /** Transcribed calls not checked yet, or whose check failed and may be retried (`due`: the retry time has come). */
 const pending = (due: boolean) => sql`
-  t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 1
+  t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 0
   and (s.call_id is null or (s.status = 'failed' and s.attempts < ${MAX_SCAN_ATTEMPTS}${due ? sql` and coalesce(s.next_attempt_at, now()) <= now()` : sql``}))`;
 
 /** Transcribed calls not yet checked (or a failed check due again), newest first. */

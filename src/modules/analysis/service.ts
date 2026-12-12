@@ -26,7 +26,7 @@ export async function getAnalysisDashboard(timeZone: string) {
         count(*) filter (where a.status = 'failed' and a.attempts >= ${MAX_ATTEMPTS})::int as gave_up
       from call_transcripts t
       left join call_analyses a on a.call_id = t.call_id
-      where t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 1
+      where t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 0
     `),
     db.execute(sql`
       select to_char(d.day, 'YYYY-MM-DD') as day, coalesce(u.calls, 0)::int as calls, coalesce(u.cost, 0)::real as cost,

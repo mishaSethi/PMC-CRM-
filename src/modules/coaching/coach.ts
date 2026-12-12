@@ -17,22 +17,28 @@ import { CALL_COACHING_JSON_SCHEMA, MOMENT_TYPES, OUTCOMES, parseCallCoaching, p
 export const MAX_COACH_ATTEMPTS = 4;
 /**
  * v3 added the five call-quality checks; v4 adds "improve" (what could have been
- * handled better) and asks for no repeated points. Notes from v3 are still current
- * (they are not coached again, which would cost a Grok request per call); older ones are.
+ * handled better) and asks for no repeated points; v5 coaches every call a staff
+ * member handled, however short and whoever was on the line; v6 also coaches calls
+ * where nobody answered (voicemail, answering machine, silent line) on what the staff
+ * member did; v7 coaches every call with anything on the recording, including one
+ * where the staff member said nothing (e.g. hung up on a voicemail greeting).
+ * Notes from v3–v7 are current (they are not coached again, which would cost a Grok
+ * request per call), except the ones an older prompt left "not coachable".
  */
-const CALL_PROMPT = "coaching-v4";
-const CURRENT_PROMPTS = sql.raw(`('coaching-v3', 'coaching-v4')`);
+const CALL_PROMPT = "coaching-v7";
+const CURRENT_PROMPTS = sql.raw(`('coaching-v3', 'coaching-v4', 'coaching-v5', 'coaching-v6', 'coaching-v7')`);
 const SUMMARY_PROMPT = "coaching-summary-v2";
-/** Calls shorter than this have too little conversation to coach. */
-const MIN_SECONDS = 30;
 /** A staff member's summary needs this many coached calls … */
 export const SUMMARY_MIN_CALLS = 3;
 /** … and is based on at most this many of the newest. */
 const SUMMARY_MAX_CALLS = 40;
 
+/** Every transcribed call a staff member handled, whatever its length (anything was said on it). */
 const WANTED = sql`
-  t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 2
-  and c.xelion_user_ref is not null and coalesce(c.duration_sec, 0) >= ${MIN_SECONDS}`;
+  t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 0
+  and c.xelion_user_ref is not null`;
+/** Left "not coachable" by an older prompt: coached again now that every call is coached. */
+const RECOACH = sql`(k.status = 'completed' and not k.coachable and k.prompt_version is distinct from ${CALL_PROMPT})`;
 
 /** Calls to coach (not coached yet, or a failed attempt due again), newest first. */
 export async function callsNeedingCoaching(limit: number): Promise<string[]> {
@@ -46,6 +52,7 @@ export async function callsNeedingCoaching(limit: number): Promise<string[]> {
         k.call_id is null
         or (k.status = 'failed' and k.attempts < ${MAX_COACH_ATTEMPTS} and coalesce(k.next_attempt_at, now()) <= now())
         or (k.status = 'completed' and (k.prompt_version is null or k.prompt_version not in ${CURRENT_PROMPTS}))
+        or ${RECOACH}
       )
     order by c.started_at desc
     limit ${limit}
@@ -59,7 +66,7 @@ export async function coachingBacklog(): Promise<number> {
     from call_transcripts t
     join calls c on c.id = t.call_id
     left join call_coaching k on k.call_id = t.call_id
-    where ${WANTED} and (k.call_id is null or (k.status = 'failed' and k.attempts < ${MAX_COACH_ATTEMPTS}) or (k.status = 'completed' and (k.prompt_version is null or k.prompt_version not in ${CURRENT_PROMPTS})))
+    where ${WANTED} and (k.call_id is null or (k.status = 'failed' and k.attempts < ${MAX_COACH_ATTEMPTS}) or (k.status = 'completed' and (k.prompt_version is null or k.prompt_version not in ${CURRENT_PROMPTS})) or ${RECOACH})
   `);
   return (rows[0] as { n: number }).n;
 }
@@ -80,7 +87,10 @@ Rules:
 - Focus on: offering to book, handling concerns and price objections, asking questions to understand the need, explaining the relevant service clearly, taking contact details, agreeing a next step / follow-up, and closing the call.
 - A "missed opportunity" needs the caller's own words showing interest that was not taken up (e.g. asked about a service but was not offered a booking). Otherwise set both its fields to null.
 - Lines marked [Speaker] are from a recording where the side is not known: work out who is staff from what is said.
-- If this was not a conversation with a patient or enquirer (internal call, supplier, wrong number, voicemail, too short), set coachable = false and leave the rest empty.
+- Coach EVERY call the staff member handled, however short and whoever was on the line (patient, enquirer, wrong number, supplier, colleague, a call cut off after a few words). On a short or cut-off call, coach what was there: how they answered and greeted, how they responded, and how the call ended (e.g. whether they offered to call back). On a call that was not a patient enquiry, coach professionalism, clarity and how they handled or redirected it. Keep notes for very short calls very brief, use null where there is nothing to say, and do not invent a conversation that did not happen.
+- When nobody answered or nobody spoke (voicemail, answering machine, call screener, automated menu, a silent or failed line), coach what the staff member did: on a silent line, how they greeted and checked the line before ending; on voicemail, whether they left a clear message (who they are, the clinic, why they called, how to call back) or should have. Quality checks that did not arise are not_applicable.
+- If the staff member said nothing on the recording (e.g. an outgoing call that reached voicemail and was ended straight away), coach that: say what happened in "summary", and in "improve" what they could have done (e.g. leave a short message with their name, the clinic and a number to call back). Never invent what they said.
+- Every call is coachable: set coachable = true. Only if the transcript holds no words at all, set coachable = false.
 
 CALL-QUALITY CHECKS ("quality_checks"): answer each from the transcript only, with a short reason. Use not_applicable when the situation did not arise on this call; never mark a check "no" for something that did not come up.
 ${Object.values(QUALITY_CHECKS)

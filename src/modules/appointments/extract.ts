@@ -23,7 +23,7 @@ export const MAX_CHECK_ATTEMPTS = 4;
 const PROMPT_VERSION = "appointments-v1";
 
 const WANTED = sql`
-  t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 1
+  t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 0
   and (
     exists (select 1 from call_booking_matches m where m.call_id = t.call_id)
     or exists (

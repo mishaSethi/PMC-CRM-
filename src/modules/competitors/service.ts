@@ -203,7 +203,7 @@ export async function competitorCoverage(): Promise<{ checked: number; waiting: 
     select count(*) filter (where s.status = 'completed')::int as checked,
       count(*) filter (where s.call_id is null or s.status = 'failed')::int as waiting
     from call_transcripts t left join competitor_scans s on s.call_id = t.call_id
-    where t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 1`);
+    where t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 0`);
   return rows[0] as { checked: number; waiting: number };
 }
 

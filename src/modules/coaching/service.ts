@@ -43,10 +43,10 @@ async function patientsFor(
   );
 }
 
-/** Same rule as the automatic coaching (see ./coach): transcribed, answered by a staff member, 30 s or longer. */
+/** Same rule as the automatic coaching (see ./coach): transcribed and handled by a staff member, whatever its length. */
 const COACHABLE_CALL = sql`exists (
-  select 1 from call_transcripts t where t.call_id = ${calls.id} and t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 2
-) and ${calls.xelionUserRef} is not null and coalesce(${calls.durationSec}, 0) >= 30`;
+  select 1 from call_transcripts t where t.call_id = ${calls.id} and t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 0
+) and ${calls.xelionUserRef} is not null`;
 
 const done = sql`${callCoaching.status} = 'completed'`;
 const coached = sql`${callCoaching.status} = 'completed' and ${callCoaching.coachable}`;
@@ -212,7 +212,7 @@ export type CallCoachingCell =
 /**
  * Coaching notes for the given calls (All Calls), for users allowed to see coaching
  * and only on calls in their coaching scope. Calls that are never coached (missed,
- * under 30 seconds, no transcript) are left out. Null without permission.
+ * no transcript) say why. Null without permission.
  */
 export async function coachingForCalls(user: CurrentUser, ids: string[]): Promise<Map<string, CallCoachingCell> | null> {
   const scope = coachingScope(user);
@@ -232,6 +232,7 @@ export async function coachingForCalls(user: CurrentUser, ids: string[]): Promis
       recording: calls.recordingAvailable,
       transcript: sql<string | null>`(select t.status::text from call_transcripts t where t.call_id = ${calls.id})`,
       turns: sql<number | null>`(select jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) from call_transcripts t where t.call_id = ${calls.id})`,
+      transcriptNote: sql<string | null>`(select t.last_error from call_transcripts t where t.call_id = ${calls.id})`,
       transcribedFrom: sql<string | null>`(select s.from_date::text from transcription_state s where s.id = 1)`,
       beforeStart: sql<boolean>`${calls.startedAt} < coalesce((select s.from_date from transcription_state s where s.id = 1), '-infinity'::date)`,
     })
@@ -251,8 +252,7 @@ export async function coachingForCalls(user: CurrentUser, ids: string[]): Promis
 /**
  * Why a call a staff member handled has no coaching notes. Coaching is written
  * from the transcript, so it follows the transcription rules (answered, recorded,
- * from the transcription start date) plus the coaching ones (30 seconds or more,
- * a real conversation in the transcript).
+ * from the transcription start date); every transcribed call with any speech is coached.
  */
 function unavailableReason(r: {
   durationSec: number | null;
@@ -260,12 +260,15 @@ function unavailableReason(r: {
   recording: boolean;
   transcript: string | null;
   turns: number | null;
+  transcriptNote: string | null;
   transcribedFrom: string | null;
   beforeStart: boolean;
 }): string {
   if (r.outcome !== "answered") return "the call was not answered, so there was no conversation to coach.";
-  if ((r.durationSec ?? 0) < 30) return "the call was under 30 seconds, too short to coach.";
-  if (r.transcript === "completed") return "the transcript holds too little conversation to coach.";
+  const xelionShort = r.transcriptNote?.startsWith("Xelion's recording is only") ? r.transcriptNote : null;
+  if (r.transcript === "completed" && xelionShort) return `${xelionShort}, so there is no speech to coach from.`;
+  if (r.transcript === "failed" && xelionShort) return `${xelionShort}; the CRM will fetch it again later and coach it if the full recording appears.`;
+  if (r.transcript === "completed") return "nothing was said on the recording, so there is nothing to coach.";
   if (r.transcript === "failed" || r.transcript === "no_recording" || !r.recording)
     return "there is no recording (or it could not be transcribed), so there is no transcript to coach from.";
   if (r.beforeStart)

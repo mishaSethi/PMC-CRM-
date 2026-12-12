@@ -1,6 +1,7 @@
 import clsx from "clsx";
 import {
   Activity,
+  ArrowRight,
   BarChart3,
   CalendarCheck,
   Clock,
@@ -80,14 +81,21 @@ function Kpi({ label, value, note, href, tone, awaiting }: { label: string; valu
   );
 }
 
-function Card({ title, icon: Icon, note, action, className, children }: { title: string; icon?: LucideIcon; note?: string; action?: React.ReactNode; className?: string; children: React.ReactNode }) {
+function Card({ title, icon: Icon, note, action, href, className, children }: { title: string; icon?: LucideIcon; note?: string; action?: React.ReactNode; /** Makes the title a link to the full list behind the card. */ href?: string; className?: string; children: React.ReactNode }) {
   return (
     // min-w-0: as a grid item the card may shrink below its content's width, so a wide chart cannot push the page sideways on a phone.
     <section className={clsx("min-w-0 rounded-2xl border border-slate-200 bg-white shadow-sm", className)}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-4">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
           {Icon && <Icon className="size-4 text-slate-400" aria-hidden />}
-          {title}
+          {href ? (
+            <Link href={href} className="group inline-flex items-center gap-1 hover:text-brand-700">
+              {title}
+              <ArrowRight className="size-3.5 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-brand-600" aria-hidden />
+            </Link>
+          ) : (
+            title
+          )}
         </h3>
         {(note || action) && (
           <div className="flex items-center gap-3">
@@ -188,16 +196,16 @@ export async function DashboardOverview({
           <Kpi label="Total calls" value={fmt(k.total)} note={`${fmt(k.incoming)} in · ${fmt(k.outgoing)} out`} href={callsLink()} />
           <Kpi label="Answered calls" value={fmt(k.answered)} tone="emerald" note={`${pct(k.answered, k.incoming)} of incoming`} href={callsLink({ show: "answered" })} />
           <Kpi label="Missed calls" value={fmt(k.missed)} tone="rose" note={`${pct(k.missed, k.incoming)} of incoming`} href={missedLink()} />
-          <Kpi label="Voicemail" value={fmt(k.voicemail)} note={`${pct(k.voicemail, k.incoming)} of incoming`} />
-          <Kpi label="Unique callers" value={fmt(d.summary.uniqueCallers)} note="Different numbers that rang in" />
+          <Kpi label="Voicemail" value={fmt(k.voicemail)} note={`${pct(k.voicemail, k.incoming)} of incoming`} href={callsLink({ outcome: "voicemail" })} />
+          <Kpi label="Unique callers" value={fmt(d.summary.uniqueCallers)} note="Different numbers that rang in" href={callsLink({ show: "incoming" })} />
         </div>
       </Section>
 
       {/* 2. Bookings & conversion */}
       <Section id="dash-bookings" title="Bookings & conversion" description="Calls matched with bookings in Semble.">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Kpi label="Booked calls" value={fmt(k.booked)} tone="brand" note={`Booking in Semble within ${BOOKING_WINDOW_DAYS} days`} />
-          <Kpi label="Conversion rate" value={rate(k.booked, k.incoming)} note="Booked ÷ incoming calls" />
+          <Kpi label="Booked calls" value={fmt(k.booked)} tone="brand" note={`Booking in Semble within ${BOOKING_WINDOW_DAYS} days`} href={callsLink({ show: "booked" })} />
+          <Kpi label="Conversion rate" value={rate(k.booked, k.incoming)} note="Booked ÷ incoming calls" href={callsLink({ show: "booked" })} />
           {seesBookings ? (
             <Kpi label="Confirmed bookings" value={fmt(d.summary.confirmed)} tone="brand" note={`${pct(d.summary.confirmed, k.total)} of calls · checked against Semble`} href={callsLink({ show: "booked" })} />
           ) : (
@@ -210,7 +218,7 @@ export async function DashboardOverview({
       {/* 3. Missed calls & opportunities */}
       <Section id="dash-missed" title="Missed calls & opportunities" description="The answered calls the AI thinks could still book, and the latest missed calls.">
         <div className="grid gap-6 lg:grid-cols-3">
-          <Card title="Missed opportunities (AI)" icon={Target} className="lg:col-span-1">
+          <Card title="Missed opportunities (AI)" icon={Target} href={to("/opportunities")} className="lg:col-span-1">
             <Link href={to("/opportunities")} className="block w-fit hover:opacity-80">
               <p className="text-3xl font-semibold tracking-tight tabular-nums text-amber-700">{fmt(d.ai.opportunities.total)}</p>
             </Link>
@@ -236,6 +244,7 @@ export async function DashboardOverview({
           <Card
             title="Latest missed calls"
             icon={PhoneMissed}
+            href={missedLink()}
             className="lg:col-span-2"
             action={
               <Link href={missedLink()} className="text-xs font-medium text-brand-700">
@@ -267,10 +276,10 @@ export async function DashboardOverview({
       {/* 4. Call activity */}
       <Section id="dash-activity" title="Call activity" description="Calls over time and by result, in clinic time.">
         <div className="grid gap-6 xl:grid-cols-5">
-          <Card title={`Calls per ${a.unit}`} icon={BarChart3} note="All calls, booked and missed" className="xl:col-span-3">
+          <Card title={`Calls per ${a.unit}`} icon={BarChart3} note="All calls, booked and missed" href={callsLink()} className="xl:col-span-3">
             <CallsTimelineChart points={a.timeline} unit={a.unit} />
           </Card>
-          <Card title="All calls by result" note={`${fmt(k.incoming)} in · ${fmt(k.outgoing)} out`} className="xl:col-span-2">
+          <Card title="All calls by result" note={`${fmt(k.incoming)} in · ${fmt(k.outgoing)} out`} href={callsLink()} className="xl:col-span-2">
             <CallsOutcomeDonut
               slices={slices}
               totalLabel="calls"
@@ -278,13 +287,14 @@ export async function DashboardOverview({
             />
           </Card>
         </div>
-        <Card title={`Incoming calls by result – per ${d.unit}`} icon={Activity} note="Answered, missed and voicemail; hover a bar for details">
+        <Card title={`Incoming calls by result – per ${d.unit}`} icon={Activity} note="Answered, missed and voicemail; hover a bar for details" href={callsLink({ show: "incoming" })}>
           {k.total === 0 ? <Empty text="No calls in this period." /> : <ActivityChart data={d.activity} unit={d.unit} endsNow={filters.period !== "custom" || !filters.to || filters.to >= todayIn(timeZone)} />}
         </Card>
         <Card
           title={`Calls ${a.unit === "hour" ? "hour" : a.unit === "month" ? "month" : "day"} by ${a.unit === "hour" ? "hour" : a.unit === "month" ? "month" : "day"}`}
           icon={Clock}
           note="Newest first · every call, incoming and outgoing"
+          href={callsLink()}
         >
           <CallsByDay points={a.timeline} unit={a.unit} />
         </Card>
@@ -293,7 +303,7 @@ export async function DashboardOverview({
       {/* 5. Clinic lines & staff */}
       <Section id="dash-lines-staff" title="Clinic lines & staff performance" description="Where calls come in and who handles them.">
         <div className="grid gap-6 xl:grid-cols-2">
-          <Card title="By clinic line" icon={MapPin} note="Conversion = booked ÷ incoming">
+          <Card title="By clinic line" icon={MapPin} note="Conversion = booked ÷ incoming" href={callsLink()}>
             {a.lines.length === 0 ? (
               <Empty text="No calls in this period." />
             ) : (
@@ -336,6 +346,7 @@ export async function DashboardOverview({
           <Card
             title="By staff member"
             icon={Users}
+            href="/staff"
             note="Click a name for details"
             action={
               <Link href="/staff" className="text-xs font-medium text-brand-700">
@@ -389,7 +400,7 @@ export async function DashboardOverview({
         <span>
           A call counts as <strong className="font-medium text-slate-700">booked</strong> when Semble shows a booking created for a patient with the caller&apos;s phone number within{" "}
           {BOOKING_WINDOW_DAYS} days after the call. <strong className="font-medium text-slate-700">Confirmed bookings</strong> are calls the booking check has matched to a confirmed Semble booking.
-          {showQuality && <> {QUALITY_HELP} Scored by the AI on answered calls of 30 seconds or more with a transcript.</>}
+          {showQuality && <> {QUALITY_HELP} Scored by the AI on every transcribed call a staff member handled.</>}
         </span>
       </p>
 

@@ -104,7 +104,7 @@ export const CALL_COACHING_JSON_SCHEMA = {
       required: [...Object.keys(QUALITY_CHECKS)],
       properties: Object.fromEntries((Object.keys(QUALITY_CHECKS) as QualityCheckKey[]).map((k) => [k, qualityCheckSchema(k)])),
     },
-    coachable: { type: "boolean", description: "False when this was not a real conversation with a patient or enquirer (internal call, supplier, wrong number, too short to coach)." },
+    coachable: { type: "boolean", description: "True for every call with anything on the recording, however short, whoever was on the line, also when nobody answered or the staff member said nothing (coach what they did or could have done). False only when the transcript holds no words at all." },
     not_coachable_reason: { ...nullableString, description: "A few words; null when coachable." },
     summary: { ...str, description: `What happened on the call, plainly. Max ${LIMITS.summary} words.` },
     outcome: { type: "string", enum: Object.keys(OUTCOMES) },

@@ -16,8 +16,8 @@ import { writeAudit } from "@/modules/audit/service";
  */
 
 export const MAX_ATTEMPTS = 5;
-/** Calls shorter than this are not worth transcribing (hang-ups, wrong numbers). */
-export const MIN_SECONDS = 10;
+/** Every answered call with a recording is transcribed, however short, so every call a staff member handles can be coached. */
+export const MIN_SECONDS = 1;
 
 export type TranscribeOutcome = { status: "completed" | "failed" | "no_recording"; audioSeconds: number; error?: string };
 
@@ -174,7 +174,7 @@ export async function transcribeCall(
 ): Promise<TranscribeOutcome> {
   const db = getDb();
   const [call] = await db
-    .select({ id: calls.id, xelionOid: calls.xelionOid, direction: calls.direction })
+    .select({ id: calls.id, xelionOid: calls.xelionOid, direction: calls.direction, durationSec: calls.durationSec })
     .from(calls)
     .where(eq(calls.id, callId));
   if (!call) return { status: "failed", audioSeconds: 0, error: "Call not found" };
@@ -213,6 +213,15 @@ export async function transcribeCall(
 
   const { turns, sentences, entities } = toRows(t, call.direction, channels);
   const audioSeconds = Math.round(t.audio_duration ?? 0);
+  // Xelion sometimes hands over a recording only a few seconds long for a much longer call, so
+  // nothing can be transcribed. Try again later in case the full recording appears; after a few
+  // tries keep the empty transcript, with the reason, so coaching can say why there are no notes.
+  const shortAudio = shortRecordingNote(turns.length, audioSeconds, call.durationSec);
+  if (shortAudio && attempts < SHORT_AUDIO_TRIES) {
+    const wait = 6 * 60 * 60_000 * 2 ** (attempts - 1);
+    await saveRow({ ...base, status: "failed", lastError: shortAudio, nextAttemptAt: new Date(Date.now() + wait) });
+    return { status: "failed", audioSeconds, error: shortAudio };
+  }
   await saveRow({
     ...base,
     status: "completed",
@@ -226,7 +235,7 @@ export async function transcribeCall(
     entities,
     confidence: t.confidence,
     audioSeconds,
-    lastError: null,
+    lastError: shortAudio,
     nextAttemptAt: null,
     completedAt: new Date(),
   });
@@ -239,6 +248,16 @@ export async function transcribeCall(
     metadata: { provider: "assemblyai-eu", source: opts.source, audioSeconds },
   });
   return { status: "completed", audioSeconds };
+}
+
+/** How many times a call whose recording is far shorter than the call is fetched again. */
+export const SHORT_AUDIO_TRIES = 3;
+
+/** A note when the recording has no speech and is under half the call's length (for calls of 10s or more). */
+export function shortRecordingNote(turns: number, audioSeconds: number, callSeconds: number | null): string | null {
+  const call = callSeconds ?? 0;
+  if (turns > 0 || call < 10 || audioSeconds >= call / 2) return null;
+  return `Xelion's recording is only ${audioSeconds}s long for a ${call}s call`;
 }
 
 async function saveRow(values: typeof callTranscripts.$inferInsert) {

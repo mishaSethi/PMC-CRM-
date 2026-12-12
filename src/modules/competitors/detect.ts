@@ -24,7 +24,7 @@ export async function callsNeedingCompetitorScan(limit: number): Promise<string[
     from call_transcripts t
     join calls c on c.id = t.call_id
     left join competitor_scans s on s.call_id = t.call_id
-    where t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 1
+    where t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 0
       and (s.call_id is null or (s.status = 'failed' and s.attempts < ${MAX_SCAN_ATTEMPTS} and coalesce(s.next_attempt_at, now()) <= now()))
     order by c.started_at desc
     limit ${limit}
@@ -37,7 +37,7 @@ export async function competitorScanBacklog(): Promise<number> {
     select count(*)::int as n
     from call_transcripts t
     left join competitor_scans s on s.call_id = t.call_id
-    where t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 1
+    where t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 0
       and (s.call_id is null or (s.status = 'failed' and s.attempts < ${MAX_SCAN_ATTEMPTS}))
   `);
   return (rows[0] as { n: number }).n;
