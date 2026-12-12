@@ -18,6 +18,12 @@ export const competitors = pgTable("competitors", {
   nameKey: text().notNull().unique(),
   firstMentionedAt: timestamp({ withTimezone: true }),
   lastMentionedAt: timestamp({ withTimezone: true }),
+  /**
+   * Set by hand (Keywords → Competitors, drag a clinic between the lists):
+   * "competitor" or "other". Its mentions were updated when it was moved, and
+   * new mentions follow it (see competitors/detect). Null: as Grok decides.
+   */
+  kindOverride: text(),
   createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp({ withTimezone: true })
     .defaultNow()

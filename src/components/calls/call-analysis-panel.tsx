@@ -22,9 +22,11 @@ function Item({ label: l, children }: { label: string; children: React.ReactNode
   );
 }
 
-export function CallAnalysisPanel({ callId, a, hasTranscript, booked, timeZone }: { callId: string; a: CallAnalysisRow | null; hasTranscript: boolean; booked: boolean; timeZone: string }) {
-  if (!hasTranscript && !a) return null;
+/** `hasTranscript` is kept for callers; the panel only appears once an analysis exists. */
+export function CallAnalysisPanel({ callId, a, booked, timeZone }: { callId: string; a: CallAnalysisRow | null; hasTranscript: boolean; booked: boolean; timeZone: string }) {
   const r = a?.status === "completed" ? a.result : null;
+  // Shown only once the call has been analysed: no empty "not analysed yet" box in the call popup.
+  if (!r) return null;
   return (
     <section className="rounded-xl bg-gradient-to-br from-brand-50/70 to-white p-4 ring-1 ring-inset ring-brand-100">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -32,17 +34,10 @@ export function CallAnalysisPanel({ callId, a, hasTranscript, booked, timeZone }
           <Sparkles className="size-4 text-brand-600" aria-hidden />
           AI analysis
         </h3>
-        {r && !booked && <ScoreBadge score={r.opportunity.score} summary={r.opportunity.summary} size="md" withLevel />}
+        {!booked && <ScoreBadge score={r.opportunity.score} summary={r.opportunity.summary} size="md" withLevel />}
       </div>
 
-      {!r ? (
-        <div className="mt-3 space-y-3">
-          <p className="text-sm text-slate-600">
-            {a?.status === "failed" ? `The last attempt did not work (${a.lastError ?? "unknown error"}).` : "Not analysed yet. Transcribed calls are analysed automatically once Grok is approved in Settings → Grok."}
-          </p>
-          {hasTranscript && <ActionButton action={analyseCallAction.bind(null, callId)} label="Analyse call" pendingText="Analysing… (about 20 seconds)" />}
-        </div>
-      ) : (
+      {(
         <div className="mt-3 space-y-4">
           <p className="text-sm text-slate-800">{r.summary}</p>
 

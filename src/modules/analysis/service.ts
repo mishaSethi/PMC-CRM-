@@ -8,6 +8,7 @@ import type { CurrentUser } from "@/lib/auth/dal";
 import { getEnv } from "@/lib/env";
 import { callsScope, scopeWhere } from "@/modules/calls/service";
 import { getAnalysisState, MAX_ATTEMPTS } from "./analyse";
+import { OPPORTUNITY_LEVELS, OPPORTUNITY_MAX_SCORE, OPPORTUNITY_MIN_SCORE, type OpportunityLevel } from "./contract";
 
 /** Read side of AI call analysis: Settings → Grok, the call popup and the Opportunities pages. */
 
@@ -80,20 +81,26 @@ export type CallAnalysisRow = NonNullable<Awaited<ReturnType<typeof getAnalysis>
 
 /**
  * Missed opportunities: answered calls the AI analysed that did not lead to a
- * confirmed booking, with a score in [min, max]. Newest first.
+ * confirmed booking, scored 1–100 by the AI. Each one has a priority level
+ * from its score (OPPORTUNITY_LEVELS); `level` narrows the list to one of
+ * them. Newest first. `counts` has every level for the same dates and reason,
+ * so the level filters always show how many each holds.
  */
-export async function listOpportunities(user: CurrentUser, opts: { min: number; max: number; start: Date | null; end: Date | null; reason?: string; page: number }) {
+export async function listOpportunities(user: CurrentUser, opts: { level?: OpportunityLevel; start: Date | null; end: Date | null; reason?: string; page: number }) {
   const scope = callsScope(user);
   if (!scope) return null;
   const scopeSql = scopeWhere(user, scope);
-  const where = sql`
+  const band = opts.level ? OPPORTUNITY_LEVELS[opts.level] : { min: OPPORTUNITY_MIN_SCORE, max: OPPORTUNITY_MAX_SCORE };
+  // Every opportunity in the period (and reason), whatever its level.
+  const base = sql`
     a.status = 'completed' and calls.outcome = 'answered' and m.call_id is null
-    and a.opportunity_score between ${opts.min} and ${opts.max}
     ${opts.start ? sql`and calls.started_at >= ${opts.start}` : sql``} ${opts.end ? sql`and calls.started_at < ${opts.end}` : sql``}
     ${opts.reason ? sql`and a.primary_reason = ${opts.reason}` : sql``}
     ${scopeSql ? sql`and ${scopeSql}` : sql``}`;
+  const where = sql`${base} and a.opportunity_score between ${band.min} and ${band.max}`;
+  const L = OPPORTUNITY_LEVELS;
   const db = getDb();
-  const [rows, totals, reasons] = await Promise.all([
+  const [rows, totals, reasons, counts] = await Promise.all([
     db.execute(sql`
       select calls.id, calls.started_at, calls.direction, calls.from_number, calls.to_number, calls.from_name, calls.phone_line_name, calls.xelion_user_name, calls.duration_sec,
         a.opportunity_score, a.summary, a.primary_reason, a.service_requested, a.location_requested, a.caller_sentiment,
@@ -110,7 +117,8 @@ export async function listOpportunities(user: CurrentUser, opts: { min: number; 
       limit 50 offset ${(opts.page - 1) * 50}
     `),
     db.execute(sql`select count(*)::int as n from call_analyses a join calls on calls.id = a.call_id left join call_booking_matches m on m.call_id = calls.id where ${where}`),
-    // Reasons across all scores in the period, for the "why calls don't book" breakdown.
+    // Reasons for the "why calls don't book" breakdown: every answered, unbooked call in the
+    // period (all scores), or only the selected level's calls when a level is chosen.
     db.execute(sql`
       select r->>'category' as reason, count(*)::int as n
       from call_analyses a
@@ -118,11 +126,19 @@ export async function listOpportunities(user: CurrentUser, opts: { min: number; 
       left join call_booking_matches m on m.call_id = calls.id,
       jsonb_array_elements(coalesce(a.result->'notBookedReasons', '[]'::jsonb)) r
       where a.status = 'completed' and calls.outcome = 'answered' and m.call_id is null
+        ${opts.level ? sql`and a.opportunity_score between ${band.min} and ${band.max}` : sql``}
         ${opts.start ? sql`and calls.started_at >= ${opts.start}` : sql``} ${opts.end ? sql`and calls.started_at < ${opts.end}` : sql``}
         ${scopeSql ? sql`and ${scopeSql}` : sql``}
       group by 1 order by 2 desc
     `),
+    db.execute(sql`
+      select count(*) filter (where a.opportunity_score between ${L.priority.min} and ${L.priority.max})::int as priority,
+        count(*) filter (where a.opportunity_score between ${L.medium.min} and ${L.medium.max})::int as medium,
+        count(*) filter (where a.opportunity_score between ${L.low.min} and ${L.low.max})::int as low
+      from call_analyses a join calls on calls.id = a.call_id left join call_booking_matches m on m.call_id = calls.id
+      where ${base}`),
   ]);
+  const c = counts.rows[0] as Record<OpportunityLevel, number>;
   return {
     rows: (rows.rows as Record<string, unknown>[]).map((r) => ({ ...r, started_at: new Date(r.started_at as string) })) as {
       id: string;
@@ -147,5 +163,6 @@ export async function listOpportunities(user: CurrentUser, opts: { min: number; 
     }[],
     total: (totals.rows[0] as { n: number }).n,
     reasons: reasons.rows as { reason: string; n: number }[],
+    counts: { all: c.priority + c.medium + c.low, priority: c.priority, medium: c.medium, low: c.low },
   };
 }

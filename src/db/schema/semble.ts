@@ -54,7 +54,9 @@ export const semblePatients = pgTable(
       sql`(coalesce(${t.firstName}, '') || ' ' || coalesce(${t.lastName}, '')) gin_trgm_ops`,
     ),
     // Exact phone lookups (call → patients, booking check). Queries must filter with
-    // string_to_array(phone_search, ' ') && array[...] for this index to be used.
+    // string_to_array(phone_search, ' ') && array[...] (or @> array[one number]) for this index to be used.
+    // For many numbers at once, look each one up with @> (see semblePatientMatches): one && with hundreds
+    // of numbers makes the planner scan every patient instead.
     index("semble_patients_phones_idx").using("gin", sql`string_to_array(${t.phoneSearch}, ' ')`),
   ],
 );

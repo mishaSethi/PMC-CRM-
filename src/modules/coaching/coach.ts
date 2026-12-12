@@ -15,8 +15,13 @@ import { CALL_COACHING_JSON_SCHEMA, MOMENT_TYPES, OUTCOMES, parseCallCoaching, p
  */
 
 export const MAX_COACH_ATTEMPTS = 4;
-/** v3 adds the five call-quality checks; calls coached with an older version are coached again. */
-const CALL_PROMPT = "coaching-v3";
+/**
+ * v3 added the five call-quality checks; v4 adds "improve" (what could have been
+ * handled better) and asks for no repeated points. Notes from v3 are still current
+ * (they are not coached again, which would cost a Grok request per call); older ones are.
+ */
+const CALL_PROMPT = "coaching-v4";
+const CURRENT_PROMPTS = sql.raw(`('coaching-v3', 'coaching-v4')`);
 const SUMMARY_PROMPT = "coaching-summary-v2";
 /** Calls shorter than this have too little conversation to coach. */
 const MIN_SECONDS = 30;
@@ -40,7 +45,7 @@ export async function callsNeedingCoaching(limit: number): Promise<string[]> {
       and (
         k.call_id is null
         or (k.status = 'failed' and k.attempts < ${MAX_COACH_ATTEMPTS} and coalesce(k.next_attempt_at, now()) <= now())
-        or (k.status = 'completed' and k.prompt_version is distinct from ${CALL_PROMPT})
+        or (k.status = 'completed' and (k.prompt_version is null or k.prompt_version not in ${CURRENT_PROMPTS}))
       )
     order by c.started_at desc
     limit ${limit}
@@ -54,7 +59,7 @@ export async function coachingBacklog(): Promise<number> {
     from call_transcripts t
     join calls c on c.id = t.call_id
     left join call_coaching k on k.call_id = t.call_id
-    where ${WANTED} and (k.call_id is null or (k.status = 'failed' and k.attempts < ${MAX_COACH_ATTEMPTS}) or (k.status = 'completed' and k.prompt_version is distinct from ${CALL_PROMPT}))
+    where ${WANTED} and (k.call_id is null or (k.status = 'failed' and k.attempts < ${MAX_COACH_ATTEMPTS}) or (k.status = 'completed' and (k.prompt_version is null or k.prompt_version not in ${CURRENT_PROMPTS})))
   `);
   return (rows[0] as { n: number }).n;
 }
@@ -68,6 +73,9 @@ Rules:
 - Suggested responses ("better_response", "suggestion") are words the staff member could say. Keep them natural, warm and British English. Do not promise specific prices, dates or clinical outcomes that were not mentioned on the call; phrase generally instead (e.g. "Let me check the earliest appointment for you").
 - Do not give medical advice. Suggestions are about communication, booking and service.
 - Keep it brief and sober: short plain sentences, no praise padding, no long explanations. Respect the word limits. At most 2 moments; none if the call was handled well.
+- "summary" says what happened on the call (who wanted what, and how it ended), not how well it was handled.
+- "went_well" and "improve" must be specific to THIS call (what was actually said or done), not generic advice. Null rather than a generic line.
+- Never repeat a point: "improve", the moments, the missed opportunity and "tip" must each add something new. If the tip would only repeat a moment or "improve", set it to null.
 - Quotes: copy only the key words (not whole speeches).
 - Focus on: offering to book, handling concerns and price objections, asking questions to understand the need, explaining the relevant service clearly, taking contact details, agreeing a next step / follow-up, and closing the call.
 - A "missed opportunity" needs the caller's own words showing interest that was not taken up (e.g. asked about a service but was not offered a booking). Otherwise set both its fields to null.
@@ -204,7 +212,7 @@ export async function staffNeedingSummary(limit: number): Promise<string[]> {
     from call_coaching k
     join calls c on c.id = k.call_id
     left join staff_coaching_summaries s on s.staff_ref = k.staff_ref
-    where k.status = 'completed' and k.coachable and k.staff_ref is not null and k.prompt_version = ${CALL_PROMPT}
+    where k.status = 'completed' and k.coachable and k.staff_ref is not null and k.prompt_version in ${CURRENT_PROMPTS}
     group by k.staff_ref, s.staff_ref, s.newest_call_at, s.generated_at, s.status, s.prompt_version
     having count(*) >= ${SUMMARY_MIN_CALLS}
       and (
@@ -236,6 +244,7 @@ function callLine(ref: string, startedAt: Date, n: CallCoachingNotes): string {
     `  Summary: ${n.summary}`,
     n.callerInterest ? `  Caller interested in: ${n.callerInterest}` : null,
     n.wentWell ? `  Went well: ${n.wentWell}` : null,
+    n.improve ? `  Could improve: ${n.improve}` : null,
     ...n.moments.map((m) => `  ${MOMENT_TYPES[m.type]}:${m.callerSaid ? ` caller "${m.callerSaid}" →` : ""}${m.staffSaid ? ` staff said "${m.staffSaid}"` : " staff said nothing"} → could say: "${m.couldSay}"`),
     n.missedOpportunity ? `  Missed opportunity: ${n.missedOpportunity.what} (caller: "${n.missedOpportunity.callerSaid}")` : null,
     n.tip ? `  Tip: ${n.tip}` : null,
@@ -252,7 +261,7 @@ export async function summariseStaff(staffRef: string): Promise<SummaryOutcome> 
     select k.call_id, k.notes, c.started_at, c.xelion_user_name
     from call_coaching k
     join calls c on c.id = k.call_id
-    where k.staff_ref = ${staffRef} and k.status = 'completed' and k.coachable and k.prompt_version = ${CALL_PROMPT}
+    where k.staff_ref = ${staffRef} and k.status = 'completed' and k.coachable and k.prompt_version in ${CURRENT_PROMPTS}
     order by c.started_at desc
     limit ${SUMMARY_MAX_CALLS}
   `);

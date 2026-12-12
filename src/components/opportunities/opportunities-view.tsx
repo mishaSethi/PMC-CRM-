@@ -9,7 +9,7 @@ import { DialogLoading } from "@/components/semble/patient-dialog";
 import { buttonClass } from "@/components/ui/styles";
 import type { CurrentUser } from "@/lib/auth/dal";
 import { formatDateTime } from "@/lib/format";
-import { NOT_BOOKED_REASONS } from "@/modules/analysis/contract";
+import { NOT_BOOKED_REASONS, OPPORTUNITY_LEVELS, parseOpportunityLevel, type OpportunityLevel } from "@/modules/analysis/contract";
 import { listOpportunities } from "@/modules/analysis/service";
 import { PhoneNumber } from "@/components/calls/click-to-call";
 import { DateRangePicker } from "@/components/calls/date-range-picker";
@@ -19,19 +19,27 @@ import { todayIn } from "@/lib/dates";
 
 /**
  * Missed opportunities: answered calls that did not lead to a confirmed
- * booking, scored by the AI. Priority = score 70+, Normal = 40–69.
+ * booking, scored by the AI – all in one list. Each has a priority level from
+ * its score (Priority 70+, Medium 40–69, Low 1–39); the filters at the top
+ * narrow the list to one level (?level=) and every figure follows them.
  */
+
+const basePath = "/opportunities";
+
+const LEVEL_STYLE: Record<OpportunityLevel | "all", { on: string; value: string }> = {
+  all: { on: "border-brand-400 ring-brand-200", value: "text-slate-900" },
+  priority: { on: "border-rose-300 ring-rose-200", value: "text-rose-700" },
+  medium: { on: "border-amber-300 ring-amber-200", value: "text-amber-700" },
+  low: { on: "border-slate-400 ring-slate-200", value: "text-slate-700" },
+};
 
 type Props = {
   user: CurrentUser;
-  basePath: "/opportunities/priority" | "/opportunities/normal";
-  min: number;
-  max: number;
   sp: Record<string, string | string[] | undefined>;
   timeZone: string;
 };
 
-export async function OpportunitiesView({ user, basePath, min, max, sp, timeZone }: Props) {
+export async function OpportunitiesView({ user, sp, timeZone }: Props) {
   const one = (k: string) => (Array.isArray(sp[k]) ? sp[k]![0] : (sp[k] as string | undefined));
   // The CRM-wide date range: calls made in it (URL, else the one chosen in another module, else the last 30 days).
   const today = todayIn(timeZone);
@@ -41,12 +49,13 @@ export async function OpportunitiesView({ user, basePath, min, max, sp, timeZone
   const reason = one("reason") && one("reason")! in NOT_BOOKED_REASONS ? one("reason") : undefined;
   const page = Math.max(1, Number.parseInt(one("page") ?? "1", 10) || 1);
   const openCall = one("call")?.slice(0, 40);
-  const data = await listOpportunities(user, { min, max, start, end, reason, page });
+  const level = parseOpportunityLevel(one("level"));
+  const data = await listOpportunities(user, { level, start, end, reason, page });
   if (!data) return <AccessDenied />;
 
   const href = (extra: Record<string, string | number | undefined>) => {
     const p = new URLSearchParams();
-    for (const [k, v] of Object.entries({ ...rangeParams(range), reason, page: page > 1 ? page : undefined, ...extra })) if (v !== undefined && v !== "") p.set(k, String(v));
+    for (const [k, v] of Object.entries({ ...rangeParams(range), level, reason, page: page > 1 ? page : undefined, ...extra })) if (v !== undefined && v !== "") p.set(k, String(v));
     const s = p.toString();
     return s ? `${basePath}?${s}` : basePath;
   };
@@ -59,9 +68,43 @@ export async function OpportunitiesView({ user, basePath, min, max, sp, timeZone
         <DateRangePicker value={rangeParams(range)} label={periodText} today={today} heading="" />
       </div>
 
+      {/* Priority filters: each opportunity is placed by its AI score; press a level again (or All) to see every record. */}
+      <nav aria-label="Filter by priority" className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        {(
+          [
+            ["all", "All opportunities", "Every missed opportunity, highest priority levels included", data.counts.all],
+            ...(Object.entries(OPPORTUNITY_LEVELS) as [OpportunityLevel, (typeof OPPORTUNITY_LEVELS)[OpportunityLevel]][]).map(
+              ([k, v]) => [k, `${v.label} · score ${v.min}–${v.max}`, v.description, data.counts[k]] as const,
+            ),
+          ] as const
+        ).map(([key, label, note, value]) => {
+          const active = (level ?? "all") === key;
+          return (
+            <Link
+              key={key}
+              href={href({ level: key === "all" || active ? undefined : key, page: undefined })}
+              aria-current={active ? "true" : undefined}
+              title={note}
+              className={clsx(
+                "min-w-0 rounded-2xl border bg-white p-4 shadow-sm transition hover:border-brand-300 hover:shadow-md",
+                active ? clsx("ring-2", LEVEL_STYLE[key].on) : "border-slate-200",
+              )}
+            >
+              <p className="truncate text-xs font-medium text-slate-500">{label}</p>
+              <p className={clsx("mt-1 text-3xl font-semibold tracking-tight tabular-nums", LEVEL_STYLE[key].value)}>{value.toLocaleString("en-GB")}</p>
+              <p className="mt-1 truncate text-xs text-slate-500">{note}</p>
+            </Link>
+          );
+        })}
+      </nav>
+
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="text-sm font-semibold text-slate-900">Why answered calls did not book ({periodText})</h2>
-        <p className="mt-0.5 text-xs text-slate-500">All reasons the AI found on answered calls without a confirmed Semble booking. Click a reason to see those calls.</p>
+        <h2 className="text-sm font-semibold text-slate-900">
+          Why answered calls did not book ({periodText}{level ? ` · ${OPPORTUNITY_LEVELS[level].label}` : ""})
+        </h2>
+        <p className="mt-0.5 text-xs text-slate-500">
+          {level ? `Reasons the AI found on the ${OPPORTUNITY_LEVELS[level].label.toLowerCase()} opportunities.` : "All reasons the AI found on answered calls without a confirmed Semble booking."} Click a reason to see those calls.
+        </p>
         {data.reasons.length === 0 ? (
           <p className="mt-4 text-sm text-slate-500">No analysed calls yet. Calls are analysed once Grok is approved in Settings → Grok.</p>
         ) : (
@@ -82,7 +125,8 @@ export async function OpportunitiesView({ user, basePath, min, max, sp, timeZone
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-3">
           <h2 className="text-sm font-semibold text-slate-900">
-            {data.total.toLocaleString("en-GB")} call{data.total === 1 ? "" : "s"} scoring {min}–{max}
+            {data.total.toLocaleString("en-GB")} {level ? OPPORTUNITY_LEVELS[level].label.toLowerCase() : "missed"} opportunit{data.total === 1 ? "y" : "ies"}
+            <span className="font-normal text-slate-600"> · score {level ? `${OPPORTUNITY_LEVELS[level].min}–${OPPORTUNITY_LEVELS[level].max}` : "1–100"}</span>
             {reason && <span className="font-normal text-slate-600"> · {NOT_BOOKED_REASONS[reason as keyof typeof NOT_BOOKED_REASONS]}</span>}
           </h2>
           {reason && (

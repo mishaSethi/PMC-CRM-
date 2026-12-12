@@ -10,7 +10,7 @@ import { useEffect, useRef, type ReactNode } from "react";
  * with the browser's Back button and can be shared as a link. Closes with Esc,
  * the × button or a click outside the window.
  */
-export function DialogShell({ title, closeHref, children }: { title: string; closeHref: string; children: ReactNode }) {
+export function DialogShell({ title, closeHref, wide = false, children }: { title: string; closeHref: string; /** A wider window, for popups with a lot of detail (the call popup). */ wide?: boolean; children: ReactNode }) {
   const router = useRouter();
   const panel = useRef<HTMLDivElement>(null);
 
@@ -41,7 +41,7 @@ export function DialogShell({ title, closeHref, children }: { title: string; clo
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className="relative w-full max-w-3xl rounded-2xl bg-white shadow-2xl outline-none ring-1 ring-slate-200"
+        className={`relative w-full ${wide ? "max-w-6xl" : "max-w-3xl"} rounded-2xl bg-white shadow-2xl outline-none ring-1 ring-slate-200`}
       >
         <Link
           href={closeHref}

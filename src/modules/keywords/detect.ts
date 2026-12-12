@@ -3,7 +3,7 @@ import { getDb } from "@/db/client";
 import { serviceMentions, serviceScans } from "@/db/schema";
 import { generateJson, XaiError } from "@/integrations/xai/client";
 import { redact, sensitiveTexts } from "@/modules/transcripts/redact";
-import { parseServices, SERVICE_JSON_SCHEMA, type ListedService } from "./contract";
+import { parseServices, SERVICE_JSON_SCHEMA, serviceKey, type ListedService, type ServiceDecision, type ServiceKind } from "./contract";
 
 /**
  * Finds the services discussed on a call (Keywords → Services). Grok reads the
@@ -71,7 +71,19 @@ async function context() {
   return contextCache;
 }
 
-const SYSTEM = (listed: ListedService[], negatives: string[]) => {
+/** The clinic's own decisions (Keywords → Services, moved by hand), read fresh for every call so a move applies at once. */
+async function decisions(): Promise<Map<string, ServiceDecision>> {
+  const { rows } = await getDb().execute(sql`select key, kind, name from service_classifications`);
+  return new Map((rows as { key: string; kind: ServiceKind; name: string }[]).map((r) => [r.key, { kind: r.kind, name: r.name }]));
+}
+
+const SYSTEM = (allListed: ListedService[], allNegatives: string[], decided: Map<string, ServiceDecision>) => {
+  // Services the clinic said it does not offer leave the list and join the negative names; ones it said it offers are listed as such.
+  const says = (name: string) => decided.get(serviceKey(name))?.kind;
+  const listed = allListed.filter((s) => says(s.name) !== "not_offered");
+  const negatives = [...new Set([...allNegatives.filter((n) => says(n) !== "offered"), ...[...decided.values()].filter((d) => d.kind === "not_offered").map((d) => d.name)])];
+  const listedKeys = new Set(listed.map((s) => serviceKey(s.name)));
+  const alsoOffered = [...decided.values()].filter((d) => d.kind === "offered" && !listedKeys.has(serviceKey(d.name))).map((d) => d.name);
   const categories = listed.filter((s) => !s.category);
   const lines = categories.map((c) => {
     const items = listed.filter((s) => s.category === c.name).map((s) => s.name);
@@ -94,7 +106,7 @@ Rules:
 
 CLINIC SERVICES (category: services)
 ${lines.join("\n") || "- (none)"}
-
+${alsoOffered.length ? `\nALSO OFFERED BY THE CLINIC (not on the website): these are offered; set clinic_provides to true and use the name exactly as written here\n${alsoOffered.map((n) => `- ${n}`).join("\n")}\n` : ""}
 NEGATIVE SERVICES ALREADY SEEN (reuse these names)
 ${negatives.map((n) => `- ${n}`).join("\n") || "- (none yet)"}`;
 };
@@ -119,7 +131,7 @@ export async function scanCallForServices(callId: string): Promise<ServiceScanOu
   const attempts = (r.attempts ?? 0) + 1;
   const secrets = sensitiveTexts(r.entities as never);
   const lines = r.turns.map((u) => ({ who: u.role === "staff" ? "Staff" : u.role === "caller" ? "Caller" : "Speaker", text: redact(u.text, secrets) }));
-  const { listed, negatives } = await context();
+  const [{ listed, negatives }, decided] = await Promise.all([context(), decisions()]);
 
   const failScan = (values: Partial<typeof serviceScans.$inferInsert>) =>
     db
@@ -133,7 +145,7 @@ export async function scanCallForServices(callId: string): Promise<ServiceScanOu
   let answer: Awaited<ReturnType<typeof generateJson<unknown>>>;
   try {
     answer = await generateJson<unknown>({
-      system: SYSTEM(listed, negatives),
+      system: SYSTEM(listed, negatives, decided),
       user: `Call: ${r.direction === "inbound" ? "incoming" : "outgoing"}\n\nTRANSCRIPT\n${lines.map((l) => `[${l.who}] ${l.text}`).join("\n")}`,
       schemaName: "services_discussed",
       schema: SERVICE_JSON_SCHEMA as unknown as Record<string, unknown>,
@@ -149,7 +161,7 @@ export async function scanCallForServices(callId: string): Promise<ServiceScanOu
 
   let found;
   try {
-    found = parseServices(answer.data, { transcript: lines.map((l) => l.text).join("\n"), listed });
+    found = parseServices(answer.data, { transcript: lines.map((l) => l.text).join("\n"), listed, decided });
   } catch {
     await failScan({ model: answer.model, costUsd: answer.usage.costUsd, lastError: "Unexpected answer from Grok" });
     return { status: "failed", mentions: 0, costUsd: answer.usage.costUsd ?? 0, error: "Unexpected answer" };

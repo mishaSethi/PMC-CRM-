@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { type AnyPgColumn, index, integer, pgTable, real, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { users } from "./access";
 import { calls } from "./calls";
 
 /**
@@ -85,3 +86,21 @@ export const serviceScans = pgTable(
   },
   (t) => [index("service_scans_failed_idx").on(t.nextAttemptAt).where(sql`${t.status} = 'failed'`)],
 );
+
+/**
+ * Services the clinic has reclassified by hand (Keywords → Services, drag a
+ * service between Services and Negative services). Keyed by the service's
+ * name key (serviceKey), so every spelling counts together. Moving a service
+ * updates its existing mentions, and new calls checked by Grok follow this
+ * decision (see keywords/detect), so the change is permanent.
+ */
+export const serviceClassifications = pgTable("service_classifications", {
+  /** serviceKey(name): lower-case letters and digits only. */
+  key: text().primaryKey(),
+  /** offered | not_offered */
+  kind: text().notNull(),
+  /** Display name, as it was when moved. */
+  name: text().notNull(),
+  updatedBy: uuid().references(() => users.id, { onDelete: "set null" }),
+  updatedAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+});

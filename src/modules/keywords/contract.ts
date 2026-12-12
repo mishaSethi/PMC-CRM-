@@ -88,6 +88,22 @@ export function serviceKey(name: string): string {
     .replace(/[^a-z0-9]+/g, "");
 }
 
+/** A decision the clinic made by hand about a service (service_classifications): offered or not, whatever Grok says. */
+export type ServiceDecision = { kind: ServiceKind; name: string };
+
+/**
+ * Where a service's mentions belong as `kind`: a negative service by its generic
+ * name; an offered one linked to the clinic's list when exactly one listed
+ * service has that name (or `prefer`, the one Grok matched), else by name.
+ */
+export function serviceTarget(kind: ServiceKind, name: string, listed: ListedService[], prefer?: ListedService | null): { kind: ServiceKind; serviceId: string | null; name: string; nameKey: string } {
+  const key = serviceKey(name);
+  if (kind === "not_offered") return { kind, serviceId: null, name, nameKey: `not_offered:${key}` };
+  const hits = listed.filter((l) => serviceKey(l.name) === key);
+  const hit = prefer ?? (hits.length === 1 ? hits[0]! : null);
+  return hit ? { kind, serviceId: hit.id, name: hit.name, nameKey: `offered:${hit.id}` } : { kind, serviceId: null, name, nameKey: `offered:${key}` };
+}
+
 /** Topics that are not a service on their own, whatever Grok answers. */
 const NOT_A_SERVICE = new Set(
   ["appointment", "appointments", "booking", "consultation", "medical consultation", "general consultation", "medical appointment", "doctors appointment", "service", "services", "treatment", "test", "tests", "results", "testresults", "payment", "refund", "prescription", "doctor", "gp", "nhs", "referral", "letter", "callback"].map(serviceKey),
@@ -103,9 +119,10 @@ const collapse = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
  *   list, from the website, is not complete); otherwise it is a negative service if Grok said so, and
  *   dropped if Grok called it offered (rather than guessed).
  * - The words quoted must appear in the transcript, so nothing is made up.
+ * - A service the clinic moved by hand (`decided`, by name key) keeps that classification.
  * - One entry per service per call.
  */
-export function parseServices(raw: unknown, opts: { transcript: string; listed: ListedService[] }): FoundService[] {
+export function parseServices(raw: unknown, opts: { transcript: string; listed: ListedService[]; decided?: Map<string, ServiceDecision> }): FoundService[] {
   const a = answerSchema.parse(raw);
   const text = collapse(opts.transcript);
   const byName = new Map<string, ListedService[]>();
@@ -125,7 +142,12 @@ export function parseServices(raw: unknown, opts: { transcript: string; listed: 
     if (NOT_A_SERVICE.has(serviceKey(name))) continue;
     const listed = find(name, s.category);
     let found: Omit<FoundService, "mentionedAs" | "saidBy" | "quote">;
-    if (listed) found = { kind: "offered", serviceId: listed.id, name: listed.name, nameKey: `offered:${listed.id}` };
+    // Moved by hand between Services and Negative services: that decision wins over Grok's.
+    const decided = opts.decided?.get(serviceKey(listed?.name ?? name));
+    if (decided) {
+      if (!listed && serviceKey(name).length < 3) continue;
+      found = serviceTarget(decided.kind, listed?.name ?? decided.name, opts.listed, listed);
+    } else if (listed) found = { kind: "offered", serviceId: listed.id, name: listed.name, nameKey: `offered:${listed.id}` };
     else if (serviceKey(name).length < 3) continue;
     else if (s.clinic_provides) found = { kind: "offered", serviceId: null, name, nameKey: `offered:${serviceKey(name)}` };
     else if (s.kind === "not_offered") found = { kind: "not_offered", serviceId: null, name, nameKey: `not_offered:${serviceKey(name)}` };

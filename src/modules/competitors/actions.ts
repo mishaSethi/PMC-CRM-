@@ -1,15 +1,16 @@
 "use server";
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { getDb } from "@/db/client";
-import { callTranscripts } from "@/db/schema";
+import { callTranscripts, competitors } from "@/db/schema";
 import { assertProcessorApproved, ProcessorNotApprovedError } from "@/integrations/processor-gate";
 import { XAI_PROCESSOR, XaiError } from "@/integrations/xai/client";
-import { getCurrentUser } from "@/lib/auth/dal";
+import { can, getCurrentUser } from "@/lib/auth/dal";
 import { getEnv } from "@/lib/env";
 import type { FormState } from "@/lib/form-state";
 import { writeAnalysisLog } from "@/modules/analysis/analyse";
+import { writeAudit } from "@/modules/audit/service";
 import { getCallForUser } from "@/modules/calls/service";
 import { scanCallForCompetitors } from "./detect";
 
@@ -52,4 +53,48 @@ export async function scanCallCompetitorsAction(callId: string): Promise<FormSta
   } catch (err) {
     return { error: err instanceof XaiError ? err.message : "The check did not work. Please try again." };
   }
+}
+
+/**
+ * Keywords → Competitors: a clinic dragged between Competitors and Other
+ * clinics named. All its mentions (all dates) move in one transaction, and
+ * competitors.kind_override keeps the choice for calls checked later (see
+ * competitors/detect). Moving to Other clinics keeps a more specific kind
+ * Grok gave (own GP / NHS, caller's workplace); competitor mentions become "other".
+ */
+export async function moveCompetitorAction(competitorId: string, to: "competitor" | "other"): Promise<FormState & { moveId?: string }> {
+  const user = await getCurrentUser();
+  if (!user || !can(user, "keywords.manage")) return { error: "You do not have permission to move clinics." };
+  if ((to !== "competitor" && to !== "other") || typeof competitorId !== "string" || !/^[0-9a-f-]{36}$/i.test(competitorId)) return { error: "Unknown clinic." };
+
+  const db = getDb();
+  const [clinic] = await db.select({ id: competitors.id, name: competitors.name, kindOverride: competitors.kindOverride }).from(competitors).where(eq(competitors.id, competitorId));
+  if (!clinic) return { error: "This clinic is no longer on file. Refresh the page." };
+
+  const moved = await db.transaction(async (tx) => {
+    await tx.update(competitors).set({ kindOverride: to }).where(eq(competitors.id, competitorId));
+    const res = await tx.execute(
+      to === "competitor"
+        ? sql`update competitor_mentions set kind = 'competitor' where competitor_id = ${competitorId} and kind <> 'competitor'`
+        : sql`update competitor_mentions set kind = 'other' where competitor_id = ${competitorId} and kind = 'competitor'`,
+    );
+    await writeAudit(tx, {
+      actorType: "user",
+      actorUserId: user.id,
+      action: "competitor.reclassify",
+      entityType: "competitor",
+      entityId: competitorId,
+      before: { kindOverride: clinic.kindOverride },
+      after: { kindOverride: to },
+      metadata: { name: clinic.name, mentions: res.rowCount ?? 0 },
+    });
+    return res.rowCount ?? 0;
+  });
+
+  refresh();
+  return {
+    ok: true,
+    moveId: competitorId,
+    message: `“${clinic.name}” moved to ${to === "competitor" ? "Competitors" : "Other clinics named"} · ${moved.toLocaleString("en-GB")} mention${moved === 1 ? "" : "s"} updated.`,
+  };
 }

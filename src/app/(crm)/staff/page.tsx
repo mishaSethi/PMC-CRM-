@@ -160,7 +160,7 @@ async function Directory({ searchParams }: { searchParams: PageProps<"/staff">["
                             {s.crmUserEmail ?? <span className="italic">Not linked to a CRM account</span>}
                           </p>
                           {showCoaching && (
-                            <Link href={`/staff/coaching?staff=${encodeURIComponent(s.ref)}`} className="text-xs font-semibold text-brand-700 hover:text-brand-800">
+                            <Link href={`/calls?staff=${encodeURIComponent(s.ref)}`} className="text-xs font-semibold text-brand-700 hover:text-brand-800">
                               View coaching →
                             </Link>
                           )}

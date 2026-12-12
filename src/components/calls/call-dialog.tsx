@@ -95,7 +95,7 @@ function Entities({ t }: { t: CallTranscript }) {
     <section>
       <h3 className="text-sm font-semibold text-slate-900">Details mentioned in the call</h3>
       <p className="mt-0.5 text-xs text-slate-500">Picked out automatically from the transcript – check against the recording before relying on them. Names said by staff are often the staff member&apos;s own.</p>
-      <dl className="mt-3 grid gap-x-6 gap-y-3 sm:grid-cols-2">
+      <dl className="mt-3 grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
         {ordered.map((type) => (
           <div key={type}>
             <dt className="text-xs font-medium text-slate-500">{ENTITY_LABEL[type]}</dt>
@@ -157,6 +157,8 @@ function withMentions(text: string, mentions: CallCompetitor[], labelled: Set<st
 /** Appointment said on the call vs the Semble booking (see modules/appointments). */
 function BookingCheckSection({ callId, data, timeZone }: { callId: string; data: CallComparison | null; timeZone: string }) {
   const checked = data?.checkStatus === "completed";
+  // Shown only once the call has been checked: no empty "not checked yet" box in the call popup.
+  if (!checked) return null;
   return (
     <section id="booking-check" className="scroll-mt-4 rounded-2xl border border-slate-200 p-4">
       <ScrollIntoView id="booking-check" />
@@ -165,17 +167,9 @@ function BookingCheckSection({ callId, data, timeZone }: { callId: string; data:
           <h3 className="text-sm font-semibold text-slate-900">Appointment: call vs Semble</h3>
           <p className="text-xs text-slate-500">What was said on the call about an appointment, next to the booking recorded in Semble.</p>
         </div>
-        {checked && <ActionButton action={checkCallAppointmentsAction.bind(null, callId)} label="Check again" pendingText="Checking…" variant="secondary" />}
+        <ActionButton action={checkCallAppointmentsAction.bind(null, callId)} label="Check again" pendingText="Checking…" variant="secondary" />
       </div>
-      {!checked ? (
-        <div className="mt-2 space-y-3">
-          <p className="text-sm text-slate-600">
-            {data?.checkStatus === "failed" ? "The last check did not work. " : "Not checked yet. "}
-            Calls where an appointment is discussed are checked automatically by Grok while AI analysis is switched on.
-          </p>
-          <ActionButton action={checkCallAppointmentsAction.bind(null, callId)} label="Check booking details" pendingText="Checking…" variant="secondary" />
-        </div>
-      ) : data!.comparisons.length === 0 ? (
+      {data!.comparisons.length === 0 ? (
         <p className="mt-2 text-sm text-slate-500">No specific appointment (day, time or service) was discussed on this call.</p>
       ) : (
         <div className="mt-3 space-y-6">
@@ -194,9 +188,11 @@ function BookingCheckSection({ callId, data, timeZone }: { callId: string; data:
   );
 }
 
-/** Staff coaching for this call (Staff → Coaching): what was said, what could have been said, missed opportunities. */
+/** Staff coaching for this call (also shown under the call in All Calls): what was said, what could have been said, missed opportunities. */
 function CoachingSection({ callId, data }: { callId: string; data: NonNullable<Awaited<ReturnType<typeof getCallCoaching>>> }) {
   const done = data.status === "completed" && data.notes;
+  // Shown only once the call has been coached: no empty "not coached yet" box in the call popup.
+  if (!done) return null;
   return (
     <section id="coaching" className="scroll-mt-4 rounded-2xl border border-slate-200 p-4">
       <ScrollIntoView id="coaching" />
@@ -206,50 +202,32 @@ function CoachingSection({ callId, data }: { callId: string; data: NonNullable<A
           <p className="text-xs text-slate-500">
             AI coaching for {data.staffName ?? "the staff member"} from this call&apos;s transcript.{" "}
             {data.staffRef && (
-              <Link href={`/staff/coaching?staff=${encodeURIComponent(data.staffRef)}`} className="font-medium text-brand-700 hover:underline">
+              <Link href={`/calls?staff=${encodeURIComponent(data.staffRef)}`} className="font-medium text-brand-700 hover:underline">
                 All their coaching →
               </Link>
             )}
           </p>
         </div>
-        {done && <ActionButton action={coachCallAction.bind(null, callId)} label="Coach again" pendingText="Coaching…" variant="secondary" />}
+        <ActionButton action={coachCallAction.bind(null, callId)} label="Coach again" pendingText="Coaching…" variant="secondary" />
       </div>
-      {done ? (
-        <div className="mt-3">
-          <CoachingNotes notes={data.notes!} patient={data.patient} />
-        </div>
-      ) : (
-        <div className="mt-2 space-y-3">
-          <p className="text-sm text-slate-600">
-            {data.status === "failed" ? "The last attempt did not work. " : "Not coached yet. "}
-            Answered calls are coached automatically by Grok while AI analysis is switched on.
-          </p>
-          <ActionButton action={coachCallAction.bind(null, callId)} label="Coach this call" pendingText="Coaching…" variant="secondary" />
-        </div>
-      )}
+      <div className="mt-3">
+        <CoachingNotes notes={data.notes!} patient={data.patient} />
+      </div>
     </section>
   );
 }
 
 /** Other clinics named on the call (Keywords → Competitors), found by Grok from the transcript. */
 function CompetitorsSection({ callId, data, linked }: { callId: string; data: { checked: boolean; failed: boolean; mentions: CallCompetitor[] }; linked: boolean }) {
+  // Shown only once the call has been checked: no empty "not checked yet" box in the call popup.
+  if (!data.checked) return null;
   return (
     <section className="rounded-2xl border border-slate-200 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <h3 className="text-sm font-semibold text-slate-900">Other clinics mentioned</h3>
-        {data.checked ? (
-          <ActionButton action={scanCallCompetitorsAction.bind(null, callId)} label="Check again" pendingText="Checking…" variant="secondary" />
-        ) : null}
+        <ActionButton action={scanCallCompetitorsAction.bind(null, callId)} label="Check again" pendingText="Checking…" variant="secondary" />
       </div>
-      {!data.checked ? (
-        <div className="mt-2 space-y-3">
-          <p className="text-sm text-slate-600">
-            {data.failed ? "The last check did not work. " : "Not checked yet. "}
-            New calls are checked automatically by Grok once AI analysis is switched on.
-          </p>
-          <ActionButton action={scanCallCompetitorsAction.bind(null, callId)} label="Check for competitors" pendingText="Checking…" variant="secondary" />
-        </div>
-      ) : data.mentions.length === 0 ? (
+      {data.mentions.length === 0 ? (
         <p className="mt-2 text-sm text-slate-500">No other clinic was named on this call.</p>
       ) : (
         <ul className="mt-3 space-y-3">
@@ -317,7 +295,7 @@ export async function CallDialog({ callId, user, timeZone, closeHref }: { callId
   const call = await getCallDetailForUser(user, callId);
   if (!call) {
     return (
-      <DialogShell title="Call" closeHref={closeHref}>
+      <DialogShell title="Call" closeHref={closeHref} wide>
         <p className="p-8 text-sm text-slate-600">This call was not found, or you do not have access to it.</p>
       </DialogShell>
     );
@@ -347,7 +325,7 @@ export async function CallDialog({ callId, user, timeZone, closeHref }: { callId
   const caller = inbound ? (call.fromName ?? call.fromNumber) : (call.toName ?? call.toNumber);
 
   return (
-    <DialogShell title="Call details" closeHref={closeHref}>
+    <DialogShell title="Call details" closeHref={closeHref} wide>
       <div className="space-y-6 p-6 sm:p-8">
         <header className="pr-10">
           <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-slate-500">

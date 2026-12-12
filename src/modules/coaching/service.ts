@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, desc, eq, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import type { Bounds } from "@/lib/date-range";
 import { getDb } from "@/db/client";
 import { callAnalyses, callCoaching, calls, staffCoachingSummaries, users, userXelionAccounts, type CallCoachingNotes, type QualityCheckKey } from "@/db/schema";
@@ -68,138 +68,8 @@ function staffStats() {
   };
 }
 
-/** Staff → Coaching: every staff member the user may see, with their coaching figures. */
 /** Calls in the period (the CRM-wide date range). */
 const inPeriod = (b: Bounds) => and(b.start ? gte(calls.startedAt, b.start) : undefined, b.end ? lt(calls.startedAt, b.end) : undefined);
-
-export async function listCoachingStaff(user: CurrentUser, scope: Scope, b: Bounds = { start: null, end: null }) {
-  const rows = await getDb()
-    .select({
-      ref: calls.xelionUserRef,
-      name: sql<string | null>`max(${calls.xelionUserName})`,
-      crmUserName: sql<string | null>`max(${users.name})`,
-      ...staffStats(),
-      summaryAt: sql<Date | null>`max(${staffCoachingSummaries.generatedAt})`.mapWith(staffCoachingSummaries.generatedAt),
-      focus: sql<string | null>`max(${staffCoachingSummaries.summary}->'focus'->>0)`,
-    })
-    .from(calls)
-    .leftJoin(callCoaching, eq(callCoaching.callId, calls.id))
-    .leftJoin(userXelionAccounts, eq(userXelionAccounts.xelionUserRef, calls.xelionUserRef))
-    .leftJoin(users, eq(users.id, userXelionAccounts.userId))
-    .leftJoin(staffCoachingSummaries, eq(staffCoachingSummaries.staffRef, calls.xelionUserRef))
-    .where(and(COACHABLE_CALL, scopeWhere(user, scope), inPeriod(b)))
-    .groupBy(calls.xelionUserRef)
-    .orderBy(sql`max(${calls.xelionUserName}) asc nulls last`);
-  return rows.map((r) => ({ ...r, ref: r.ref! }));
-}
-
-export type CoachingStaffRow = Awaited<ReturnType<typeof listCoachingStaff>>[number];
-
-export const CALL_FILTERS = {
-  all: "All coached calls",
-  missed: "Missed opportunities",
-  interested: "Interested, not booked",
-  low: "Score 5 or lower",
-  booked: "Booked",
-} as const;
-export type CallFilter = keyof typeof CALL_FILTERS;
-export const COACHING_PAGE_SIZE = 20;
-
-function filterWhere(f: CallFilter): SQL | undefined {
-  switch (f) {
-    case "missed":
-      return hasMissed;
-    case "interested":
-      return outcomeIs("interested_not_booked");
-    case "low":
-      return sql`${callCoaching.score} <= 5`;
-    case "booked":
-      return outcomeIs("booked");
-    default:
-      return undefined;
-  }
-}
-
-/** One staff member's coaching page: figures, overall summary, recurring moment types and the coached calls. Null when not visible to the user. */
-export async function getStaffCoaching(user: CurrentUser, scope: Scope, ref: string, opts: { filter: CallFilter; page: number } & Partial<Bounds>) {
-  const db = getDb();
-  const where = and(eq(calls.xelionUserRef, ref), COACHABLE_CALL, scopeWhere(user, scope), inPeriod({ start: opts.start ?? null, end: opts.end ?? null }));
-  const [[stats], [summary]] = await Promise.all([
-    db
-      .select({ name: sql<string | null>`max(${calls.xelionUserName})`, crmUserName: sql<string | null>`max(${users.name})`, ...staffStats() })
-      .from(calls)
-      .leftJoin(callCoaching, eq(callCoaching.callId, calls.id))
-      .leftJoin(userXelionAccounts, eq(userXelionAccounts.xelionUserRef, calls.xelionUserRef))
-      .leftJoin(users, eq(users.id, userXelionAccounts.userId))
-      .where(where),
-    db.select().from(staffCoachingSummaries).where(eq(staffCoachingSummaries.staffRef, ref)),
-  ]);
-  if (!stats || stats.eligible === 0) return null;
-
-  const listWhere = and(where, coached, filterWhere(opts.filter));
-  const [moments, list, [{ total }]] = await Promise.all([
-    // How often each kind of moment came up (from the saved notes, not AI).
-    db.execute(sql`
-      select m->>'type' as type, count(*)::int as n
-      from ${callCoaching} k
-      join ${calls} on ${calls.id} = k.call_id
-      cross join lateral jsonb_array_elements(coalesce(k.notes->'moments', '[]'::jsonb)) m
-      where k.status = 'completed' and k.coachable and ${where}
-      group by 1 order by 2 desc`),
-    db
-      .select({
-        callId: calls.id,
-        startedAt: calls.startedAt,
-        direction: calls.direction,
-        fromNumber: calls.fromNumber,
-        toNumber: calls.toNumber,
-        durationSec: calls.durationSec,
-        phoneLineName: calls.phoneLineName,
-        score: callCoaching.score,
-        notes: callCoaching.notes,
-        coachedAt: callCoaching.coachedAt,
-        saidName,
-      })
-      .from(calls)
-      .innerJoin(callCoaching, eq(callCoaching.callId, calls.id))
-      .leftJoin(callAnalyses, eq(callAnalyses.callId, calls.id))
-      .where(listWhere)
-      .orderBy(desc(calls.startedAt))
-      .limit(COACHING_PAGE_SIZE)
-      .offset((opts.page - 1) * COACHING_PAGE_SIZE),
-    db.select({ total: sql<number>`count(*)::int` }).from(calls).innerJoin(callCoaching, eq(callCoaching.callId, calls.id)).where(listWhere),
-  ]);
-
-  // Example calls named in the summary: only those this user may open.
-  const exampleIds = new Set(
-    summary?.summary
-      ? [...summary.summary.strengths, ...summary.summary.weaknesses, ...summary.summary.recurring].flatMap((p) => p.examples.map((e) => e.callId))
-      : [],
-  );
-  const examples = exampleIds.size
-    ? await db
-        .select({ id: calls.id, startedAt: calls.startedAt })
-        .from(calls)
-        .where(and(inArray(calls.id, [...exampleIds]), scopeWhere(user, scope)))
-    : [];
-
-  const patients = await patientsFor(
-    user,
-    list.map((c) => ({ id: c.callId, direction: c.direction, fromNumber: c.fromNumber, toNumber: c.toNumber, saidName: c.saidName })),
-  );
-
-  return {
-    ref,
-    stats,
-    summary: summary ?? null,
-    exampleCalls: new Map(examples.map((e) => [e.id, e.startedAt])),
-    momentCounts: (moments.rows as { type: string; n: number }[]).filter((m) => m.type),
-    calls: list.map((c) => ({ ...c, notes: c.notes as CallCoachingNotes, patient: patients.get(c.callId)! })),
-    total,
-  };
-}
-
-export type StaffCoaching = NonNullable<Awaited<ReturnType<typeof getStaffCoaching>>>;
 
 /** Coaching notes of one call (call details popup). Null when the user may not see coaching for it. */
 export async function getCallCoaching(user: CurrentUser, callId: string) {
@@ -328,3 +198,130 @@ export async function staffQuality(user: CurrentUser, staffRef: string, start: D
     );
   return { ...agg!, checks: agg!.checks.map((c) => ({ ...c, yes: Number(c.yes), no: Number(c.no), na: Number(c.na) })), lowest, pending: pending[0]?.n ?? 0 };
 }
+
+// ------------------------------------------------------------------ coaching in All Calls
+
+/** Coaching for one call in the All Calls list: the notes, or why there are none yet. */
+export type CallCoachingCell =
+  | { state: "coached"; notes: CallCoachingNotes; staffName: string | null }
+  /** Transcribed and long enough, but not coached yet (or a failed attempt that will be retried). */
+  | { state: "pending"; staffName: string | null }
+  /** Handled by a staff member but cannot be coached (no usable transcript): why, in plain words. */
+  | { state: "unavailable"; reason: string; staffName: string | null };
+
+/**
+ * Coaching notes for the given calls (All Calls), for users allowed to see coaching
+ * and only on calls in their coaching scope. Calls that are never coached (missed,
+ * under 30 seconds, no transcript) are left out. Null without permission.
+ */
+export async function coachingForCalls(user: CurrentUser, ids: string[]): Promise<Map<string, CallCoachingCell> | null> {
+  const scope = coachingScope(user);
+  if (!scope) return null;
+  if (!ids.length) return new Map();
+  const rows = await getDb()
+    .select({
+      id: calls.id,
+      eligible: sql<boolean>`(${COACHABLE_CALL})`,
+      status: callCoaching.status,
+      notes: callCoaching.notes,
+      staffName: calls.xelionUserName,
+      // Why a handled call has no coaching (see unavailableReason).
+      handled: sql<boolean>`${calls.xelionUserRef} is not null`,
+      durationSec: calls.durationSec,
+      outcome: calls.outcome,
+      recording: calls.recordingAvailable,
+      transcript: sql<string | null>`(select t.status::text from call_transcripts t where t.call_id = ${calls.id})`,
+      turns: sql<number | null>`(select jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) from call_transcripts t where t.call_id = ${calls.id})`,
+      transcribedFrom: sql<string | null>`(select s.from_date::text from transcription_state s where s.id = 1)`,
+      beforeStart: sql<boolean>`${calls.startedAt} < coalesce((select s.from_date from transcription_state s where s.id = 1), '-infinity'::date)`,
+    })
+    .from(calls)
+    .leftJoin(callCoaching, eq(callCoaching.callId, calls.id))
+    .where(and(inArray(calls.id, ids), scopeWhere(user, scope)));
+  const out = new Map<string, CallCoachingCell>();
+  for (const r of rows) {
+    if (r.status === "completed" && r.notes) out.set(r.id, { state: "coached", notes: r.notes as CallCoachingNotes, staffName: r.staffName });
+    else if (r.eligible) out.set(r.id, { state: "pending", staffName: r.staffName });
+    // Every other call a staff member handled still shows its coaching icon, saying why there are no notes.
+    else if (r.handled) out.set(r.id, { state: "unavailable", reason: unavailableReason(r), staffName: r.staffName });
+  }
+  return out;
+}
+
+/**
+ * Why a call a staff member handled has no coaching notes. Coaching is written
+ * from the transcript, so it follows the transcription rules (answered, recorded,
+ * from the transcription start date) plus the coaching ones (30 seconds or more,
+ * a real conversation in the transcript).
+ */
+function unavailableReason(r: {
+  durationSec: number | null;
+  outcome: string;
+  recording: boolean;
+  transcript: string | null;
+  turns: number | null;
+  transcribedFrom: string | null;
+  beforeStart: boolean;
+}): string {
+  if (r.outcome !== "answered") return "the call was not answered, so there was no conversation to coach.";
+  if ((r.durationSec ?? 0) < 30) return "the call was under 30 seconds, too short to coach.";
+  if (r.transcript === "completed") return "the transcript holds too little conversation to coach.";
+  if (r.transcript === "failed" || r.transcript === "no_recording" || !r.recording)
+    return "there is no recording (or it could not be transcribed), so there is no transcript to coach from.";
+  if (r.beforeStart)
+    return `the call was made before the transcription start date${r.transcribedFrom ? ` (${formatDay(r.transcribedFrom)})` : ""}, so it was not transcribed.`;
+  return "waiting for the call to be transcribed; the notes follow automatically.";
+}
+
+/** "2026-12-01" → "1 Dec 2026". */
+function formatDay(d: string): string {
+  return new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+/** Staff members (Xelion users) who handled calls the user may see, for the All Calls "Staff member" filter. */
+export async function listCallStaff(user: CurrentUser, scope: Scope): Promise<{ ref: string; name: string }[]> {
+  const rows = await getDb()
+    .select({ ref: calls.xelionUserRef, name: sql<string | null>`max(${calls.xelionUserName})` })
+    .from(calls)
+    .where(and(sql`${calls.xelionUserRef} is not null`, scopeWhere(user, scope)))
+    .groupBy(calls.xelionUserRef);
+  return rows
+    .map((r) => ({ ref: r.ref!, name: r.name ?? `Xelion user ${r.ref}` }))
+    .sort((a, b) => a.name.localeCompare(b.name, "en-GB"));
+}
+
+/**
+ * One staff member's coaching overview for All Calls (?staff=): figures for the
+ * period and their overall coaching summary. Null when the user may not see
+ * coaching for this person, or they have no transcribed calls in the period.
+ */
+export async function getStaffCoachingSummary(user: CurrentUser, ref: string, b: Bounds) {
+  const scope = coachingScope(user);
+  if (!scope) return null;
+  const db = getDb();
+  const where = and(eq(calls.xelionUserRef, ref), COACHABLE_CALL, scopeWhere(user, scope), inPeriod(b));
+  const [[stats], [summary]] = await Promise.all([
+    db
+      .select({ name: sql<string | null>`max(${calls.xelionUserName})`, crmUserName: sql<string | null>`max(${users.name})`, ...staffStats() })
+      .from(calls)
+      .leftJoin(callCoaching, eq(callCoaching.callId, calls.id))
+      .leftJoin(userXelionAccounts, eq(userXelionAccounts.xelionUserRef, calls.xelionUserRef))
+      .leftJoin(users, eq(users.id, userXelionAccounts.userId))
+      .where(where),
+    db.select().from(staffCoachingSummaries).where(eq(staffCoachingSummaries.staffRef, ref)),
+  ]);
+  if (!stats || stats.eligible === 0) return null;
+  // Example calls named in the summary: only those this user may open.
+  const exampleIds = new Set(
+    summary?.summary ? [...summary.summary.strengths, ...summary.summary.weaknesses, ...summary.summary.recurring].flatMap((p) => p.examples.map((e) => e.callId)) : [],
+  );
+  const examples = exampleIds.size
+    ? await db
+        .select({ id: calls.id, startedAt: calls.startedAt })
+        .from(calls)
+        .where(and(inArray(calls.id, [...exampleIds]), scopeWhere(user, scope)))
+    : [];
+  return { ref, stats, summary: summary ?? null, exampleCalls: new Map(examples.map((e) => [e.id, e.startedAt])) };
+}
+
+export type StaffCoachingSummaryData = NonNullable<Awaited<ReturnType<typeof getStaffCoachingSummary>>>;

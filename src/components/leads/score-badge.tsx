@@ -2,9 +2,10 @@ import clsx from "clsx";
 import { scoreLevel } from "@/modules/analysis/contract";
 
 /** AI opportunity score (0–100) as a small coloured pill; the AI's one-line reason shows on hover. */
-const LEVEL = { high: "High", medium: "Medium", low: "Low" } as const;
+// The same names as the Missed Opportunities filters (OPPORTUNITY_LEVELS).
+const LEVEL = { high: "Priority", medium: "Medium", low: "Low" } as const;
 
-/** withLevel: shows "82/100 · High" instead of just the number (no hover needed). */
+/** withLevel: shows "82/100 · Priority" instead of just the number (no hover needed). */
 export function ScoreBadge({ score, summary, size = "sm", withLevel = false }: { score: number | null; summary?: string | null; size?: "sm" | "md"; withLevel?: boolean }) {
   const level = scoreLevel(score);
   if (level === null) return null;

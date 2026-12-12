@@ -57,8 +57,16 @@ describe("parseCallCoaching", () => {
     expect(long.summary.split(" ").length).toBeLessThanOrEqual(46);
   });
   it("clears the coaching when the call cannot be coached", () => {
-    const x = parseCallCoaching(answer({ coachable: false, not_coachable_reason: "Internal call" }), sides);
-    expect(x).toMatchObject({ coachable: false, notCoachableReason: "Internal call", score: null, moments: [], missedOpportunity: null, tip: null });
+    const x = parseCallCoaching(answer({ coachable: false, not_coachable_reason: "Internal call", improve: "Offer a booking." }), sides);
+    expect(x).toMatchObject({ coachable: false, notCoachableReason: "Internal call", score: null, improve: null, moments: [], missedOpportunity: null, tip: null });
+  });
+  it("keeps what could have been handled better, dropping placeholders and older answers without it", () => {
+    expect(parseCallCoaching(answer({ improve: "Offer to book the blood test once the price is given." }), sides).improve).toBe(
+      "Offer to book the blood test once the price is given.",
+    );
+    expect(parseCallCoaching(answer({ improve: "N/A" }), sides).improve).toBeNull();
+    expect(parseCallCoaching(answer({ improve: null }), sides).improve).toBeNull();
+    expect(n.improve).toBeNull();
   });
 });
 

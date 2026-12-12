@@ -49,8 +49,13 @@ const nextConfig: NextConfig = {
     return [
       // Waiting time is part of All Calls now; old links and bookmarks go there.
       { source: "/calls/waiting-time", destination: "/calls#waiting-time", permanent: false },
+      // Coaching notes are shown with each call in All Calls; ?staff= is passed on and filters the list to that person.
+      { source: "/staff/coaching", destination: "/calls", permanent: false },
       // Call Analysis is part of the Dashboard now; old links keep their filters (the query is passed on).
       { source: "/calls/analysis", destination: "/dashboard", permanent: false },
+      // Priority and Normal are filters on the one Missed Opportunities page now (Normal = Medium).
+      { source: "/opportunities/priority", destination: "/opportunities?level=priority", permanent: false },
+      { source: "/opportunities/normal", destination: "/opportunities?level=medium", permanent: false },
     ];
   },
   // Self-contained server bundle for the production Docker image (docker/Dockerfile).

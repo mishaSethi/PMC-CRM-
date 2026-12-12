@@ -44,6 +44,8 @@ export type CallCoachingNotes = {
   score: number | null;
   /** One short line on what went well. */
   wentWell: string | null;
+  /** The most important thing that could have been handled better (coaching-v4 onwards; missing on older notes). */
+  improve?: string | null;
   /** At most two moments. */
   moments: CoachingMoment[];
   /** A booking or service the caller showed interest in that was not taken up, with the caller's words. */

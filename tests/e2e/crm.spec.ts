@@ -108,8 +108,10 @@ test.describe("signed in", () => {
     ["/calls/analysis", /Good (morning|afternoon|evening)/],
     ["/keywords/services", /Service/],
     ["/keywords/competitors", /Competitor/],
-    ["/opportunities/priority", /Opportunit/],
-    ["/opportunities/normal", /Opportunit/],
+    ["/opportunities", /Missed Opportunities/],
+    // The old Priority / Normal pages redirect to the matching filter on the one page.
+    ["/opportunities/priority", /Missed Opportunities/],
+    ["/opportunities/normal", /Missed Opportunities/],
     ["/semble/patients", /Patients/],
     ["/semble/bookings", /Bookings/],
     ["/tracking/sources", /Source|Tracking/],
@@ -199,7 +201,7 @@ test.describe("signed in", () => {
     }
 
     // Call popup opens and closes, keeping the list
-    await rows.first().getByRole("link", { name: /View|Transcript/ }).click();
+    await rows.first().getByRole("link", { name: /^(View|Transcript)$/ }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText(/Incoming call|Outgoing call/)).toBeVisible();
@@ -259,7 +261,9 @@ test.describe("signed in", () => {
     const name = (await link.innerText()).trim();
     await page.getByPlaceholder("Name, phone, email or service").fill(name.slice(0, 20));
     await page.getByPlaceholder("Name, phone, email or service").press("Enter");
-    await expect(page).toHaveURL(/q=/);
+    // Search text is never put in the address: it travels as a short token (?s=).
+    await expect(page).toHaveURL(/[?&]s=/);
+    await expect(page).not.toHaveURL(/q=/);
     await settled(page);
     await page.locator('a[href^="/leads?lead="]').first().click();
     await expect(page).toHaveURL(/lead=/);
@@ -286,7 +290,9 @@ test.describe("signed in", () => {
     }
     await page.locator('input[name="q"]').fill("smith");
     await page.locator('input[name="q"]').press("Enter");
-    await expect(page).toHaveURL(/q=smith/);
+    await expect(page).toHaveURL(/[?&]s=/);
+    await expect(page).not.toHaveURL(/smith/);
+    await expect(page.locator('input[name="q"]')).toHaveValue("smith");
     await settled(page);
     const bookings = page.locator('a[href^="/semble/bookings?patient="]').first();
     if (await bookings.count()) {
@@ -369,7 +375,8 @@ test.describe("signed in", () => {
     if (number) {
       await page.getByLabel("Search number or name").fill(number);
       await page.getByRole("button", { name: "Apply" }).click();
-      await expect(page).toHaveURL(new RegExp(`q=${number}`));
+      await expect(page).toHaveURL(/[?&]s=/);
+      await expect(page).not.toHaveURL(new RegExp(number));
       await expect(page).toHaveURL(/size=100/);
       await settled(page);
       await expect(rows.first()).toContainText(number.slice(-3));
@@ -392,15 +399,20 @@ test.describe("signed in", () => {
     const badge = page.getByRole("link", { name: /^\d+ Times Missed$/ }).first();
     if (await badge.count()) {
       const n = Number((await badge.innerText()).match(/\d+/)![0]);
-      await badge.hover();
-      await expect(page.getByRole("tooltip")).toContainText(`${n} missed calls from this number`);
+      await expect(async () => {
+        await page.mouse.move(0, 0);
+        await badge.hover();
+        await expect(page.getByRole("tooltip")).toContainText(`${n} missed calls from this number`, { timeout: 1_000 });
+      }).toPass({ timeout: 20_000 });
       await badge.click();
       const dialog = page.getByRole("dialog", { name: "Call history" });
-      await expect(dialog).toBeVisible();
+      // 1,000 callers on the page: the popup comes with the page re-rendered.
+      await expect(page).toHaveURL(/caller=/, { timeout: 20_000 });
+      await expect(dialog).toBeVisible({ timeout: 20_000 });
       await expect(dialog.getByText(/^Attempt \d+$/)).toHaveCount(n);
       await expect(dialog.getByText("All calls with this number")).toBeVisible();
       await dialog.getByRole("link", { name: "Close" }).click();
-      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 20_000 });
     }
     expect(errors).toEqual([]);
   });
@@ -438,12 +450,25 @@ test.describe("signed in", () => {
     expect(errors).toEqual([]);
   });
 
-  test("opportunities: period, reason filter, paging and call popup", async ({ page }) => {
+  test("opportunities: priority filter, period, reason filter, paging and call popup", async ({ page }) => {
     const errors = watchErrors(page);
-    await page.goto("/opportunities/normal");
+    await page.goto("/opportunities");
     await settled(page);
-    await page.getByRole("link", { name: "Last 90 days" }).click();
-    await expect(page).toHaveURL(/days=90/);
+    // Priority filters: one level, back to every record, then Medium for the rest of the test.
+    const filters = page.getByRole("navigation", { name: "Filter by priority" });
+    await filters.getByRole("link", { name: /Priority/ }).click();
+    await expect(page).toHaveURL(/level=priority/);
+    await settled(page);
+    await filters.getByRole("link", { name: /All opportunities/ }).click();
+    await expect(page).not.toHaveURL(/level=/);
+    await settled(page);
+    await filters.getByRole("link", { name: /Medium/ }).click();
+    await expect(page).toHaveURL(/level=medium/);
+    await settled(page);
+    // The period is chosen in the shared date range picker.
+    await page.locator("main button[aria-controls][aria-expanded]").first().click();
+    await page.getByRole("dialog", { name: "Choose a date range" }).getByRole("button", { name: "Last 7 days" }).click();
+    await expect(page).toHaveURL(/period=7d/);
     await settled(page);
 
     const reason = page.locator('a[href*="reason="]').first();

@@ -169,6 +169,13 @@
       "when": 1796904766479,
       "tag": "0023_call_quality_score",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796983119040,
+      "tag": "0024_keyword_reclassification",
+      "breakpoints": true
     }
   ]
 }

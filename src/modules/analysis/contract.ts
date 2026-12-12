@@ -317,3 +317,22 @@ export function scoreLevel(score: number | null): "high" | "medium" | "low" | nu
   if (score === null) return null;
   return score >= 70 ? "high" : score >= 40 ? "medium" : "low";
 }
+
+/**
+ * Missed opportunity priority, assigned automatically from the AI opportunity
+ * score (same bands as scoreLevel). Score 0 means booked, not a patient enquiry
+ * or no booking possible, so it is not an opportunity at all.
+ */
+export const OPPORTUNITY_LEVELS = {
+  priority: { label: "Priority", min: 70, max: 100, description: "Very likely to book with a good follow-up – call back first" },
+  medium: { label: "Medium", min: 40, max: 69, description: "Worth a follow-up when there is time" },
+  low: { label: "Low", min: 1, max: 39, description: "Some chance of booking" },
+} as const;
+export type OpportunityLevel = keyof typeof OPPORTUNITY_LEVELS;
+/** Lowest and highest score that counts as a missed opportunity at all. */
+export const OPPORTUNITY_MIN_SCORE = OPPORTUNITY_LEVELS.low.min;
+export const OPPORTUNITY_MAX_SCORE = OPPORTUNITY_LEVELS.priority.max;
+
+export function parseOpportunityLevel(v: string | undefined): OpportunityLevel | undefined {
+  return v && v in OPPORTUNITY_LEVELS ? (v as OpportunityLevel) : undefined;
+}

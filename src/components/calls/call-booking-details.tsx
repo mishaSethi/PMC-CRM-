@@ -20,7 +20,7 @@ export function CallBookingDetails({ b, timeZone }: { b: CallBooking; timeZone: 
         <p className="mt-3 text-sm text-slate-500">This booking is no longer in the CRM&apos;s copy of Semble. Not Available.</p>
       ) : (
         <>
-          <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2.5 text-sm sm:grid-cols-2">
+          <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2.5 text-sm sm:grid-cols-2 lg:grid-cols-3">
             <Item label="Patient">
               {b.patientName ?? b.bookingPatientName}
               {b.patientId && (

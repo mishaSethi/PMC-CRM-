@@ -1,7 +1,7 @@
 import clsx from "clsx";
 import { ArrowDownLeft, ArrowUpRight, CalendarCheck, FileText, MapPin, PhoneCall, PhoneMissed, UserRound } from "lucide-react";
 import Link from "next/link";
-import { Suspense } from "react";
+import { Fragment, Suspense } from "react";
 import { DialogLoading, PatientDialog } from "@/components/semble/patient-dialog";
 import { PatientId } from "@/components/semble/patient-id";
 import { AutoRefresh } from "@/components/ui/auto-refresh";
@@ -20,6 +20,9 @@ import {
   PAGE_SIZES,
   periodLabel,
   periodParams,
+  periodRange,
+  COACH_FILTERS,
+  type CoachFilter,
   semblePatientMatches,
   semblePatientsForCalls,
   TILES,
@@ -51,7 +54,10 @@ import { SembleProfileLink } from "@/components/semble/semble-profile-link";
 import { PhoneNumber } from "./click-to-call";
 import { BookingSourceBadge } from "@/components/semble/booking-source-badge";
 import { QUALITY_HELP, QualityChip } from "@/components/coaching/quality";
-import { qualityForCalls, type CallQuality } from "@/modules/coaching/service";
+import { coachingForCalls, coachingScope, listCallStaff, qualityForCalls, type CallQuality } from "@/modules/coaching/service";
+import { CoachingInfo } from "@/components/coaching/coaching-info";
+import { coachingPoints } from "@/components/coaching/coaching-points";
+import { StaffCoachingSummary } from "@/components/coaching/staff-coaching-summary";
 
 const OUTCOME_STYLE: Record<string, string> = {
   answered: "bg-emerald-50 text-emerald-700 ring-emerald-200",
@@ -166,9 +172,12 @@ type Props = {
   hideList?: boolean;
 };
 
-export async function CallsView({ user, scope, filters, timeZone, basePath, fixedOutcome, insights, showBooking, openPatient, openCall, openCaller, hideList, search }: Props) {
+export async function CallsView({ user, scope, filters: requested, timeZone, basePath, fixedOutcome, insights, showBooking, openPatient, openCall, openCaller, hideList, search }: Props) {
   const missedPage = fixedOutcome === "missed";
-  const [stats, missed, list, lines, waitUsual] = await Promise.all([
+  // Coaching filters only for users allowed to see coaching (the notes say how a call was handled).
+  const canCoach = coachingScope(user) !== null;
+  const filters: CallFilters = canCoach || !requested.coach ? requested : { ...requested, coach: undefined };
+  const [stats, missed, list, lines, waitUsual, staffList] = await Promise.all([
     insights || missedPage ? null : callStats(user, scope, filters, timeZone),
     missedPage ? missedStats(user, scope, filters, timeZone) : null,
     // Missed Calls: one row per caller, repeated misses from the same number grouped (modules/calls/missed-callers).
@@ -176,10 +185,10 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
     listPhoneLineNames(),
     // The usual wait per location, to compare each call's waiting time with (waiting time details).
     hideList ? ({} as WaitBenchmarks) : waitBenchmarks(user, scope, timeZone),
+    // All Calls: the "Staff member" filter.
+    showBooking ? listCallStaff(user, scope) : Promise.resolve([]),
   ]);
   const { rows, total } = list;
-  // Missed Calls: what happened after each miss (callbacks, the caller ringing again).
-  const threads = missedPage ? await callbackThreads(rows.map((r) => r.id)) : new Map<string, CallbackThread>();
   // Missed Calls: each row is the newest missed call of its caller; the group holds the count and every attempt.
   const groups = (list as { groups?: Map<string, MissedGroup> }).groups ?? null;
   const missedCalls = (list as { missedCalls?: number }).missedCalls ?? total;
@@ -187,13 +196,20 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
   const pages = Math.max(1, Math.ceil(total / size));
   // Semble patient details are shown only to users allowed to see Semble data.
   const showPatients = Boolean(showBooking && can(user, "semble.read"));
-  const [patients, bookingChecks] = showPatients
-    ? await Promise.all([semblePatientsForCalls(rows), compareCalls(rows, timeZone)])
-    : [new Map<string, CallPatient[]>(), null];
-  // Call quality (AI coaching: the clinic's five checks), for users allowed to see coaching. Not on Missed Calls.
-  const quality = missedPage ? null : await qualityForCalls(user, rows.map((r) => r.id));
-  // Missed Calls: the Semble patient(s) with the caller's number, or "Patient Not Found".
-  const missedPatients = missedPage && can(user, "semble.read") ? await semblePatientMatches(rows) : null;
+  const ids = rows.map((r) => r.id);
+  // The details of the page's calls, all fetched at once (each needs only the rows, not the others).
+  const [threads, patients, bookingChecks, quality, coaching, missedPatients] = await Promise.all([
+    // Missed Calls: what happened after each miss (callbacks, the caller ringing again).
+    missedPage ? callbackThreads(ids) : new Map<string, CallbackThread>(),
+    showPatients ? semblePatientsForCalls(rows) : new Map<string, CallPatient[]>(),
+    showPatients ? compareCalls(rows, timeZone) : null,
+    // Call quality (AI coaching: the clinic's five checks), for users allowed to see coaching. Not on Missed Calls.
+    missedPage ? null : qualityForCalls(user, ids),
+    // All Calls: the AI coaching notes of each call, in a popup from the (i) icon by the staff member's name (users allowed to see coaching).
+    showBooking ? coachingForCalls(user, ids) : null,
+    // Missed Calls: the Semble patient(s) with the caller's number, or "Patient Not Found".
+    missedPage && can(user, "semble.read") ? semblePatientMatches(rows) : null,
+  ]);
   // "N patients share this number" links search Semble by the number: by code, never with the number in the URL.
   const numberSearches = missedPatients
     ? await tokensFor(user.id, [...missedPatients.values()].map((m) => (m.status === "several" ? m.number : null)))
@@ -208,6 +224,8 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
       recording: filters.recording === undefined ? undefined : filters.recording ? "yes" : "no",
       line: filters.line,
       source: filters.source,
+      staff: filters.staff,
+      coach: filters.coach,
       s: search,
       callback: missedPage ? filters.callback : undefined,
       show: missedPage ? undefined : filters.tile,
@@ -342,6 +360,32 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
             <option value="no">Without recording</option>
           </select>
         </label>
+        {showBooking && staffList.length > 0 && (
+          <label>
+            <span className="block text-xs font-medium text-slate-600">Staff member</span>
+            <select name="staff" defaultValue={filters.staff ?? ""} className={clsx(inputClass, "mt-1 max-w-56")}>
+              <option value="">All</option>
+              {staffList.map((p) => (
+                <option key={p.ref} value={p.ref}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {showBooking && canCoach && (
+          <label>
+            <span className="block text-xs font-medium text-slate-600">Coaching</span>
+            <select name="coach" defaultValue={filters.coach ?? ""} className={clsx(inputClass, "mt-1")}>
+              <option value="">All calls</option>
+              {(Object.keys(COACH_FILTERS) as CoachFilter[]).map((k) => (
+                <option key={k} value={k}>
+                  {COACH_FILTERS[k]}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           <span className="block text-xs font-medium text-slate-600">Booking source</span>
           <select name="source" defaultValue={filters.source ?? ""} className={clsx(inputClass, "mt-1")}>
@@ -358,10 +402,17 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
         </Link>
       </form>
 
+      {/* All Calls filtered to one staff member: their coaching figures and overall coaching summary. */}
+      {showBooking && canCoach && filters.staff && !hideList && (
+        <Suspense fallback={null}>
+          <StaffCoachingSummary user={user} staffRef={filters.staff} bounds={periodRange(filters, timeZone)} timeZone={timeZone} callHref={(id) => callHref(id)} />
+        </Suspense>
+      )}
+
       {insights}
 
       {!hideList && (
-      <section id="calls" className="scroll-mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <section id="calls" className="scroll-mt-18 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         {groups && total > 0 && (
           <p className="border-b border-slate-200 bg-slate-50/60 px-4 py-2.5 text-sm text-slate-600">
             <strong className="font-semibold text-slate-900">{missedCalls.toLocaleString("en-GB")}</strong> missed {missedCalls === 1 ? "call" : "calls"} from{" "}
@@ -391,8 +442,10 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
             </p>
           </div>
         ) : (
-          // The list scrolls inside its own box (screen height) so the column headings stay pinned at its top.
-          <div className="max-h-[calc(100dvh-7rem)] overflow-auto overscroll-contain">
+          // The list scrolls inside its own box so the column headings stay pinned at its top. The box leaves room for the
+          // sticky top bar (3.5rem), the pager under it and the page padding: scrolled to the bottom of the page, the whole
+          // box still fits below the top bar, so the bar never covers the headings (and nothing overlaps the pager).
+          <div className="max-h-[calc(100dvh-13rem)] overflow-auto overscroll-contain">
             <table className="min-w-full divide-y divide-slate-200 text-sm">
               <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 shadow-[0_1px_0_var(--color-slate-200)]">
                 <tr>
@@ -443,7 +496,8 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {rows.map((c) => (
-                  <tr key={c.id} className="align-top hover:bg-slate-50/60">
+                  <Fragment key={c.id}>
+                  <tr className="align-top hover:bg-slate-50/60">
                     <td className="whitespace-nowrap px-4 py-3">
                       <div className="flex items-center gap-2">
                         {c.direction === "inbound" ? (
@@ -519,7 +573,13 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-700">{duration(c.durationSec)}</td>
                     <td className="px-4 py-3 text-slate-700">
-                      {c.xelionUserName ??
+                      {/* All Calls: the call's AI coaching notes, in a popup from the (i) icon in front of the staff member's name. */}
+                      {coaching?.has(c.id) ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          <CoachingInfo points={coachingPoints(coaching.get(c.id)!)} />
+                          {c.xelionUserName ?? <span className="text-slate-400">—</span>}
+                        </span>
+                      ) : c.xelionUserName ??
                         (missedPage ? <MissedHandledBy thread={threads.get(c.id)} line={c.phoneLineName} href={callHref(c.id)} /> : <span className="text-slate-400">—</span>)}
                     </td>
                     {quality && (
@@ -687,6 +747,7 @@ export async function CallsView({ user, scope, filters, timeZone, basePath, fixe
                       </Link>
                     </td>
                   </tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>

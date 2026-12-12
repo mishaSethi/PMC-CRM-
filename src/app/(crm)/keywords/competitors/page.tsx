@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { CallDialog } from "@/components/calls/call-dialog";
 import { CompetitorLabel } from "@/components/competitors/competitor-label";
-import { MentionList } from "@/components/keywords/mention-list";
+import { MentionBoard } from "@/components/keywords/mention-board";
 import { MentionRingsChart } from "@/components/keywords/mention-rings-chart";
 import { AutoRefresh } from "@/components/ui/auto-refresh";
 import { PageHeader } from "@/components/page-header";
@@ -15,6 +15,7 @@ import { PageLoader } from "@/components/ui/page-loader";
 import { buttonClass } from "@/components/ui/styles";
 import { can, requireUser } from "@/lib/auth/dal";
 import { formatDateTime } from "@/lib/format";
+import { moveCompetitorAction } from "@/modules/competitors/actions";
 import { COMPETITOR_KINDS, SAID_BY, type CompetitorKind } from "@/modules/competitors/contract";
 import {
   competitorCoverage,
@@ -90,6 +91,7 @@ async function Competitors({ searchParams }: { searchParams: PageProps<"/keyword
   const pages = Math.max(1, Math.ceil(mentions.total / MENTIONS_PAGE_SIZE));
   const clinicRow = (c: ClinicCount) => ({
     key: c.key,
+    moveId: c.competitorId,
     name: c.name,
     mentions: c.mentions,
     detail: c.kind === "competitor" ? null : COMPETITOR_KINDS[c.kind],
@@ -121,19 +123,29 @@ async function Competitors({ searchParams }: { searchParams: PageProps<"/keyword
             />
           </div>
         </div>
-        <MentionList
-          title="Competitors"
-          note="Private providers the caller used, is comparing or could go to instead"
-          rows={stats.competitors.map(clinicRow)}
-          color={COMPETITOR_COLOR}
-          empty="No competitors named in this period."
-        />
-        <MentionList
-          title="Other clinics named"
-          note="The caller's own GP or NHS service, their workplace, or another clinic"
-          rows={stats.others.map(clinicRow)}
-          color={OTHER_COLOR}
-          empty="No other clinics named in this period."
+        <MentionBoard
+          canMove={can(user, "keywords.manage")}
+          move={moveCompetitorAction}
+          lists={[
+            {
+              id: "competitor",
+              title: "Competitors",
+              note: "Private providers the caller used, is comparing or could go to instead",
+              rows: stats.competitors.map(clinicRow),
+              color: COMPETITOR_COLOR,
+              empty: "No competitors named in this period.",
+              hint: "Drop here: count this clinic as a competitor",
+            },
+            {
+              id: "other",
+              title: "Other clinics named",
+              note: "The caller's own GP or NHS service, their workplace, or another clinic",
+              rows: stats.others.map(clinicRow),
+              color: OTHER_COLOR,
+              empty: "No other clinics named in this period.",
+              hint: "Drop here: not a competitor",
+            },
+          ]}
         />
       </section>
 
@@ -149,18 +161,11 @@ async function Competitors({ searchParams }: { searchParams: PageProps<"/keyword
           <p className="mt-2 text-sm text-slate-500">No other clinics found yet.</p>
         ) : (
           <ul className="mt-3 flex flex-wrap gap-2">
-            <li>
-              <Link
-                href={href({ competitor: undefined, page: undefined })}
-                className={clsx("inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm font-medium ring-1 ring-inset", !f.competitor ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-300 hover:bg-slate-50")}
-              >
-                All clinics
-              </Link>
-            </li>
             {clinics.map((c) => (
               <li key={c.id}>
                 <Link
-                  href={href({ competitor: c.id, page: undefined })}
+                  // Pressing the selected clinic again closes its mentions.
+                  href={f.competitor === c.id ? href({ competitor: undefined, kind: undefined, page: undefined }) : href({ competitor: c.id, page: undefined }) + "#mentions"}
                   title={`${c.calls} call${c.calls === 1 ? "" : "s"}${c.lastAt ? `, last ${formatDateTime(c.lastAt, timeZone)}` : ""}`}
                   className={clsx(
                     "inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm ring-1 ring-inset",
@@ -174,8 +179,12 @@ async function Competitors({ searchParams }: { searchParams: PageProps<"/keyword
             ))}
           </ul>
         )}
+        {clinics.length > 0 && !f.competitor && <p className="mt-3 text-xs text-slate-500">Click a clinic to see each call it was mentioned on.</p>}
       </section>
 
+      {/* The mentions list opens only for the clinic picked above (or linked from a call's label). */}
+      {f.competitor && (
+      <>
       <div className="flex flex-wrap gap-2" role="group" aria-label="Type of mention">
         {kinds.map(([k, label]) => (
           <Link
@@ -289,6 +298,8 @@ async function Competitors({ searchParams }: { searchParams: PageProps<"/keyword
           </div>
         )}
       </section>
+      </>
+      )}
 
       {openCall && (
         <Suspense fallback={<DialogLoading />}>

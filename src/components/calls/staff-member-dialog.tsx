@@ -141,7 +141,7 @@ export async function StaffMemberDialog({
             )}
 
             {showQuality && (
-              <Link href={`/staff/coaching?staff=${encodeURIComponent(staffRef)}`} className="inline-flex items-center gap-1 text-sm font-semibold text-brand-700 hover:text-brand-800">
+              <Link href={`/calls?staff=${encodeURIComponent(staffRef)}`} className="inline-flex items-center gap-1 text-sm font-semibold text-brand-700 hover:text-brand-800">
                 View all coaching notes <ArrowRight className="size-4" aria-hidden />
               </Link>
             )}

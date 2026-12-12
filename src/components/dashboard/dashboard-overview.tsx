@@ -23,6 +23,7 @@ import { can, type CurrentUser } from "@/lib/auth/dal";
 import { todayIn } from "@/lib/dates";
 import { formatDateTime } from "@/lib/format";
 import type { Scope } from "@/lib/rbac/permissions";
+import { OPPORTUNITY_LEVELS, type OpportunityLevel } from "@/modules/analysis/contract";
 import { BOOKING_WINDOW_DAYS, getCallAnalysis } from "@/modules/calls/analysis";
 import { periodLabel, periodParams, periodRange, type CallFilters } from "@/modules/calls/service";
 import { coachingScope } from "@/modules/coaching/service";
@@ -210,13 +211,16 @@ export async function DashboardOverview({
       <Section id="dash-missed" title="Missed calls & opportunities" description="The answered calls the AI thinks could still book, and the latest missed calls.">
         <div className="grid gap-6 lg:grid-cols-3">
           <Card title="Missed opportunities (AI)" icon={Target} className="lg:col-span-1">
-            <p className="text-3xl font-semibold tracking-tight tabular-nums text-amber-700">{fmt(d.ai.opportunities.total)}</p>
+            <Link href={to("/opportunities")} className="block w-fit hover:opacity-80">
+              <p className="text-3xl font-semibold tracking-tight tabular-nums text-amber-700">{fmt(d.ai.opportunities.total)}</p>
+            </Link>
             <p className="mb-3 text-xs text-slate-500">answered calls that could still book</p>
             <dl className="divide-y divide-slate-100 border-t border-slate-100 text-sm">
-              {[
-                { label: "Priority (score 70+)", value: d.ai.opportunities.priority, href: to("/opportunities/priority") },
-                { label: "Normal (score 40–69)", value: d.ai.opportunities.normal, href: to("/opportunities/normal") },
-              ].map((r) => (
+              {(Object.keys(OPPORTUNITY_LEVELS) as OpportunityLevel[]).map((lv) => ({
+                label: `${OPPORTUNITY_LEVELS[lv].label} (score ${OPPORTUNITY_LEVELS[lv].min}–${OPPORTUNITY_LEVELS[lv].max})`,
+                value: d.ai.opportunities[lv],
+                href: to("/opportunities", { level: lv }),
+              })).map((r) => (
                 <div key={r.label} className="flex items-center justify-between py-2.5">
                   <dt>
                     <Link href={r.href} className="text-slate-700 hover:text-brand-700 hover:underline">
@@ -227,7 +231,7 @@ export async function DashboardOverview({
                 </div>
               ))}
             </dl>
-            <p className="mt-3 text-xs text-slate-500">Answered calls with no confirmed booking that the AI scores 40 or more – the callers most likely to book with a good follow-up.</p>
+            <p className="mt-3 text-xs text-slate-500">Answered calls with no confirmed booking, given a priority automatically from the AI&apos;s score of how likely the caller is to book with a good follow-up.</p>
           </Card>
           <Card
             title="Latest missed calls"

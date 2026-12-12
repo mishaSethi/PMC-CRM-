@@ -52,11 +52,8 @@ export const NAV_GROUPS: NavGroup[] = [
       {
         label: "Missed Opportunities",
         href: "/opportunities",
+        // One list; Priority / Medium / Low are filters on the page.
         icon: Target,
-        children: [
-          { label: "Priority", href: "/opportunities/priority" },
-          { label: "Normal", href: "/opportunities/normal" },
-        ],
       },
     ],
   },
@@ -93,7 +90,6 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Contact,
         children: [
           { label: "Staff Directory", href: "/staff" },
-          { label: "Staff Coaching", href: "/staff/coaching" },
         ],
       },
     ],

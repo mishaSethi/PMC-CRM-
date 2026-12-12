@@ -45,7 +45,13 @@ export async function PatientDialog({ sembleId, user, timeZone, closeHref }: { s
         <div className="min-w-0">
           <h2 className="text-xl font-semibold text-slate-900">{name}</h2>
           <PatientId id={p.sembleId} className="mt-0.5" />
-          <SembleProfileLink patientId={p.sembleId} className="mt-2" button />
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <SembleProfileLink patientId={p.sembleId} button />
+            <Link href={`/patients/profile?p=${encodeURIComponent(p.sembleId)}`} className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-brand-700">
+              <UserRound className="size-3.5" aria-hidden />
+              Open full profile
+            </Link>
+          </div>
           <p className="mt-0.5 text-sm text-slate-600">
             {[p.dob ? `Born ${formatDob(p.dob)}${age !== null ? ` (age ${age})` : ""}` : null, p.gender].filter(Boolean).join(" · ") || "No date of birth in Semble"}
           </p>

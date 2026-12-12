@@ -95,7 +95,7 @@ export const LIMITS = { summary: 35, line: 22, quote: 25, couldSay: 30 } as cons
 export const CALL_COACHING_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["coachable", "not_coachable_reason", "summary", "outcome", "caller_interest", "score", "went_well", "moments", "missed_opportunity", "tip", "quality_checks"],
+  required: ["coachable", "not_coachable_reason", "summary", "outcome", "caller_interest", "score", "went_well", "improve", "moments", "missed_opportunity", "tip", "quality_checks"],
   properties: {
     quality_checks: {
       type: "object",
@@ -111,6 +111,10 @@ export const CALL_COACHING_JSON_SCHEMA = {
     caller_interest: { ...nullableString, description: "What the caller was interested in, max 6 words; null if none." },
     score: { type: ["integer", "null"], description: "1-10: how well the call was handled. Null when not coachable." },
     went_well: { ...nullableString, description: `One thing done well. Max ${LIMITS.line} words.` },
+    improve: {
+      ...nullableString,
+      description: `The most important thing that could have been handled better, plainly (what, not the words to say). Max ${LIMITS.line} words. Null if the call was handled well.`,
+    },
     moments: {
       type: "array",
       description: "0-2 moments that most needed a better response, in call order. Empty if the call was handled well.",
@@ -148,6 +152,7 @@ const CallAnswer = z.object({
   caller_interest: z.string().nullable(),
   score: z.number().nullable(),
   went_well: z.string().nullable(),
+  improve: z.string().nullable().optional(),
   moments: z.array(z.object({ type: z.string(), caller_said: z.string().nullable(), staff_said: z.string().nullable(), could_say: z.string() })),
   missed_opportunity: z.object({ what: z.string().nullable(), caller_said: z.string().nullable() }).nullable(),
   tip: z.string().nullable(),
@@ -217,6 +222,7 @@ export function parseCallCoaching(raw: unknown, sides: TranscriptSides): CallCoa
       callerInterest: null,
       score: null,
       wentWell: null,
+      improve: null,
       moments: [],
       missedOpportunity: null,
       tip: null,
@@ -232,6 +238,7 @@ export function parseCallCoaching(raw: unknown, sides: TranscriptSides): CallCoa
     callerInterest: clip(a.caller_interest, 8),
     score: a.score !== null ? Math.min(10, Math.max(1, Math.round(a.score))) : null,
     wentWell: clip(a.went_well, LIMITS.line + 5),
+    improve: clip(a.improve, LIMITS.line + 5),
     moments: a.moments
       .slice(0, 2)
       .map((m) => ({

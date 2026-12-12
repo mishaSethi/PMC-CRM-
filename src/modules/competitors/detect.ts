@@ -3,7 +3,7 @@ import { getDb } from "@/db/client";
 import { competitorMentions, competitors, competitorScans } from "@/db/schema";
 import { generateJson, XaiError } from "@/integrations/xai/client";
 import { redact, sensitiveTexts } from "@/modules/transcripts/redact";
-import { COMPETITOR_JSON_SCHEMA, parseClinics } from "./contract";
+import { COMPETITOR_JSON_SCHEMA, parseClinics, type CompetitorKind } from "./contract";
 
 /**
  * Finds the other clinics named on a call (Keywords → Competitors). Grok reads
@@ -82,6 +82,13 @@ ${sites.map((s) => `- ${s}`).join("\n") || "- (none)"}
 KNOWN CLINICS (reuse these names):
 ${known.map((s) => `- ${s}`).join("\n") || "- (none yet)"}`;
 
+/** A clinic moved by hand between Competitors and Other clinics (competitors.kind_override) keeps that list; otherwise Grok's kind. */
+export function clinicKind(found: CompetitorKind, override: string | null): CompetitorKind {
+  if (override === "competitor") return "competitor";
+  if (override === "other" && found === "competitor") return "other";
+  return found;
+}
+
 export type ScanOutcome = { status: "completed" | "failed" | "skipped"; mentions: number; costUsd: number; error?: string };
 
 /** Checks one call and saves what was found (replacing an earlier check of the same call). */
@@ -152,10 +159,10 @@ export async function scanCallForCompetitors(callId: string, opts: { source: "wo
             updatedAt: new Date(),
           },
         })
-        .returning({ id: competitors.id });
+        .returning({ id: competitors.id, kindOverride: competitors.kindOverride });
       await tx
         .insert(competitorMentions)
-        .values({ competitorId: c!.id, callId, mentionedAs: f.mentionedAs, kind: f.kind, saidBy: f.saidBy, context: f.context, quote: f.quote, callStartedAt: startedAt })
+        .values({ competitorId: c!.id, callId, mentionedAs: f.mentionedAs, kind: clinicKind(f.kind, c!.kindOverride), saidBy: f.saidBy, context: f.context, quote: f.quote, callStartedAt: startedAt })
         .onConflictDoNothing();
     }
     await tx

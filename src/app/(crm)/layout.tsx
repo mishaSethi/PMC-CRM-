@@ -5,7 +5,7 @@ import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
 import { ClickToCallSetup } from "@/components/calls/click-to-call-setup";
 
-export default function CrmLayout({ children }: { children: React.ReactNode }) {
+export default function CrmLayout({ children, modal }: { children: React.ReactNode; /** Popup routes (@modal), e.g. the patient profile opened from a phone number. */ modal: React.ReactNode }) {
   return (
     <div className="min-h-screen lg:flex">
       <Sidebar />
@@ -18,6 +18,7 @@ export default function CrmLayout({ children }: { children: React.ReactNode }) {
           }
         />
         <main className="mx-auto w-full max-w-[1920px] px-4 py-6 sm:px-6 lg:px-8">{children}</main>
+        {modal}
         {/* Spinner in the centre of the page while moving between pages or applying filters. */}
         <Suspense fallback={null}>
           <NavigationLoader />

@@ -39,6 +39,10 @@ export type CallFilters = {
   source?: BookingSource;
   /** Matches caller/receiver number or name, or the Xelion user. */
   q?: string;
+  /** Staff member who handled the call (Xelion user ref). */
+  staff?: string;
+  /** AI coaching (All Calls, users allowed to see coaching): calls with notes, a missed opportunity, or a low score. */
+  coach?: CoachFilter;
   /** Missed calls only: what happened after the miss (see modules/calls/callbacks). */
   callback?: CallbackStatus;
   /** The summary tile pressed above the list (?show=): narrows the list only, never the tiles. */
@@ -46,6 +50,28 @@ export type CallFilters = {
   page: number;
   /** Calls per page (one of PAGE_SIZES; PAGE_SIZE when left out). */
   size?: number;
+};
+
+export const COACH_FILTERS = {
+  coached: "With coaching notes",
+  improve: "Something to improve",
+  missed: "Missed opportunity",
+  low: "Score 5 or lower",
+} as const;
+export type CoachFilter = keyof typeof COACH_FILTERS;
+
+const coachWhere = (c: CoachFilter): SQL => {
+  const base = sql`exists (select 1 from call_coaching k where k.call_id = ${calls.id} and k.status = 'completed' and k.coachable`;
+  switch (c) {
+    case "coached":
+      return sql`${base})`;
+    case "improve":
+      return sql`${base} and (nullif(k.notes->>'improve', '') is not null or jsonb_array_length(coalesce(k.notes->'moments', '[]'::jsonb)) > 0 or jsonb_typeof(k.notes->'missedOpportunity') = 'object'))`;
+    case "missed":
+      return sql`${base} and jsonb_typeof(k.notes->'missedOpportunity') = 'object')`;
+    case "low":
+      return sql`${base} and k.score <= 5)`;
+  }
 };
 
 /** Summary tiles that filter the call list. Each matches exactly what its tile counts (see callStats). */
@@ -177,6 +203,8 @@ export function filterWhereFrom(
   // A pressed summary tile narrows the list only, so the tiles keep showing every figure.
   if (withOutcome && f.tile) conditions.push(tileWhere(f.tile));
   if (f.line) conditions.push(eq(calls.phoneLineName, f.line));
+  if (f.staff) conditions.push(eq(calls.xelionUserRef, f.staff));
+  if (f.coach) conditions.push(coachWhere(f.coach));
   if (f.source) conditions.push(bookingSourceWhere(f.source));
   const q = f.q?.trim();
   if (q) {
@@ -377,6 +405,7 @@ export function parseCallFilters(sp: Record<string, string | string[] | undefine
   const callback = one("callback");
   const source = one("source");
   const show = one("show");
+  const coach = one("coach");
   const page = Number(one("page"));
   const size = Number(one("size"));
   let from = parseDay(one("from"));
@@ -393,6 +422,8 @@ export function parseCallFilters(sp: Record<string, string | string[] | undefine
     line: one("line")?.slice(0, 100) || undefined,
     source: source && source in BOOKING_SOURCES ? (source as BookingSource) : undefined,
     q: one("q")?.slice(0, 100) || undefined,
+    staff: one("staff")?.slice(0, 100) || undefined,
+    coach: coach && coach in COACH_FILTERS ? (coach as CoachFilter) : undefined,
     callback: callback && callback in CALLBACK_STATUSES ? (callback as CallbackStatus) : undefined,
     tile: show && show in TILES ? (show as Tile) : undefined,
     page: Number.isInteger(page) && page > 0 && page < 100_000 ? page : 1,
@@ -410,7 +441,7 @@ export function customerPhoneKey(n: string | null): string | null {
 }
 
 /** The clinic's own numbers (number patients ring, caller ID we show), which are never a patient's. */
-async function clinicNumberKeys(): Promise<string[]> {
+export async function clinicNumberKeys(): Promise<string[]> {
   "use cache";
   cacheLife("hours");
   const { rows } = await getDb().execute(sql`
@@ -445,12 +476,12 @@ export async function semblePatientMatches(rows: Pick<CallRow, "id" | "direction
   const byPhone = new Map<string, CallPatient[]>();
   if (phones.length > 0) {
     const { rows: found } = await getDb().execute(sql`
-      select ph as phone, p.semble_id as id, coalesce(nullif(p.full_name, ''), trim(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, '')), 'Unnamed patient') as name
-      from semble_patients p, unnest(string_to_array(p.phone_search, ' ')) as ph
-      -- && uses the semble_patients_phones_idx index; = any keeps only the matching number
-      where string_to_array(p.phone_search, ' ') && string_to_array(${phones.join(",")}, ',')
-        and ph = any(string_to_array(${phones.join(",")}, ','))
-      order by p.last_name, p.first_name
+      select q.ph as phone, p.semble_id as id, coalesce(nullif(p.full_name, ''), trim(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, '')), 'Unnamed patient') as name
+      -- One semble_patients_phones_idx lookup per number. (One overlap (&&) test with every number at
+      -- once made the planner scan all patients once the page had a few hundred numbers: ~1 s at 1,000 calls, now ~15 ms.)
+      from unnest(string_to_array(${phones.join(",")}, ',')) as q(ph)
+      join semble_patients p on string_to_array(p.phone_search, ' ') @> array[q.ph]
+      order by p.last_name, p.first_name, p.semble_id
     `);
     for (const f of found) {
       const list = byPhone.get(String(f.phone)) ?? [];

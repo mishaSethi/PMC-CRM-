@@ -2,7 +2,9 @@
 
 import clsx from "clsx";
 import { Check, Copy, Phone, PhoneOutgoing, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { patientProfileHrefAction } from "@/modules/patients/actions";
 import { ukNumber } from "@/lib/phone";
 import { dialUrl, normalisePhone } from "@/lib/dial";
 
@@ -106,11 +108,28 @@ export function ClickToCallHost({ template }: { template: string | null }) {
 }
 
 /**
- * A phone number that opens the "Call this number?" popup. `iconOnly` shows
- * just a small phone button (for numbers that already link somewhere else).
+ * A phone number. Clicking the number opens that person's patient profile
+ * (the Semble patient with this number, or the number's own profile – see
+ * modules/patients); the small phone icon next to it opens the "Call this
+ * number?" popup. `profile={false}` makes the whole number a call button
+ * (e.g. on the profile itself), `iconOnly` shows just the phone button.
  * Numbers that cannot be dialled are shown as plain text.
  */
-export function PhoneNumber({ number, label, className, iconOnly = false }: { number: string | null | undefined; label?: React.ReactNode; className?: string; iconOnly?: boolean }) {
+export function PhoneNumber({
+  number,
+  label,
+  className,
+  iconOnly = false,
+  profile = true,
+}: {
+  number: string | null | undefined;
+  label?: React.ReactNode;
+  className?: string;
+  iconOnly?: boolean;
+  profile?: boolean;
+}) {
+  const router = useRouter();
+  const [opening, startOpening] = useTransition();
   const dialable = normalisePhone(number);
   if (!dialable) return iconOnly ? null : <span className={className}>{label ?? number ?? "—"}</span>;
   const open = (e: React.MouseEvent) => {
@@ -132,15 +151,48 @@ export function PhoneNumber({ number, label, className, iconOnly = false }: { nu
         <Phone className="size-3.5" aria-hidden />
       </button>
     );
+  if (!profile)
+    return (
+      <button
+        type="button"
+        onClick={open}
+        title={`Call ${ukNumber(dialable)}`}
+        className={clsx("group inline-flex items-center gap-1 text-left tabular-nums text-brand-700 hover:underline", className)}
+      >
+        <span>{label ?? ukNumber(dialable)}</span>
+        <Phone className="size-3 shrink-0 opacity-60 group-hover:opacity-100" aria-hidden />
+      </button>
+    );
+  const openProfile = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    startOpening(async () => {
+      const { href } = await patientProfileHrefAction(dialable).catch(() => ({ href: null }));
+      // The clinic's own line (or no profile): offer to call it, as before.
+      if (href) router.push(href);
+      else open(e);
+    });
+  };
   return (
-    <button
-      type="button"
-      onClick={open}
-      title={`Call ${ukNumber(dialable)}`}
-      className={clsx("group inline-flex items-center gap-1 text-left tabular-nums text-brand-700 hover:underline", className)}
-    >
-      <span>{label ?? ukNumber(dialable)}</span>
-      <Phone className="size-3 shrink-0 opacity-60 group-hover:opacity-100" aria-hidden />
-    </button>
+    <span className={clsx("inline-flex items-center gap-1", className)}>
+      <button
+        type="button"
+        onClick={openProfile}
+        disabled={opening}
+        title={`Open the patient profile for ${ukNumber(dialable)}`}
+        className="text-left tabular-nums text-brand-700 hover:underline disabled:cursor-wait disabled:opacity-60"
+      >
+        {label ?? ukNumber(dialable)}
+      </button>
+      <button
+        type="button"
+        onClick={open}
+        title={`Call ${ukNumber(dialable)}`}
+        aria-label={`Call ${ukNumber(dialable)}`}
+        className="shrink-0 rounded p-0.5 text-brand-700 opacity-60 hover:bg-brand-50 hover:opacity-100"
+      >
+        <Phone className="size-3" aria-hidden />
+      </button>
+    </span>
   );
 }

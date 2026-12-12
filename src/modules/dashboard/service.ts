@@ -4,6 +4,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import type { CurrentUser } from "@/lib/auth/dal";
 import type { Scope } from "@/lib/rbac/permissions";
+import { OPPORTUNITY_LEVELS } from "@/modules/analysis/contract";
 import { missedCallbackStats } from "@/modules/calls/callbacks";
 import { filterWhereFrom, type CallFilters } from "@/modules/calls/service";
 
@@ -116,21 +117,26 @@ async function getRecentMissed(where: SQL) {
 /**
  * AI call analysis (Grok): how many calls matching the filters were analysed,
  * and the missed opportunities among them – answered calls with no confirmed
- * Semble booking that the AI scores 40+, split into priority (70+) and normal
- * (40–69). Same rules as the Opportunities pages, so for the same dates the figures match.
+ * Semble booking that the AI scores 1+, by priority level (OPPORTUNITY_LEVELS:
+ * Priority 70+, Medium 40–69, Low 1–39). Same rules as the Missed Opportunities
+ * page, so for the same dates the figures match its filters.
  */
 async function getAiFigures(where: SQL) {
+  const L = OPPORTUNITY_LEVELS;
+  const opp = sql`calls.outcome = 'answered' and m.call_id is null`;
   const { rows } = await getDb().execute(sql`
     select count(*)::int as analysed,
-           count(*) filter (where calls.outcome = 'answered' and m.call_id is null and a.opportunity_score >= 70 and a.opportunity_score <= 100)::int as priority,
-           count(*) filter (where calls.outcome = 'answered' and m.call_id is null and a.opportunity_score >= 40 and a.opportunity_score < 70)::int as normal
+           count(*) filter (where ${opp} and a.opportunity_score between ${L.priority.min} and ${L.priority.max})::int as priority,
+           count(*) filter (where ${opp} and a.opportunity_score between ${L.medium.min} and ${L.medium.max})::int as medium,
+           count(*) filter (where ${opp} and a.opportunity_score between ${L.low.min} and ${L.low.max})::int as low
     from call_analyses a
     join calls on calls.id = a.call_id
     left join call_booking_matches m on m.call_id = calls.id
     where a.status = 'completed' and ${where}`);
   const priority = int(rows[0]?.priority);
-  const normal = int(rows[0]?.normal);
-  return { analysed: int(rows[0]?.analysed), opportunities: { total: priority + normal, priority, normal } };
+  const medium = int(rows[0]?.medium);
+  const low = int(rows[0]?.low);
+  return { analysed: int(rows[0]?.analysed), opportunities: { total: priority + medium + low, priority, medium, low } };
 }
 
 /**
