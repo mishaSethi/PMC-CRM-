@@ -3,6 +3,7 @@ import { getDb } from "@/db/client";
 import { serviceMentions, serviceScans } from "@/db/schema";
 import { generateJson, XaiError } from "@/integrations/xai/client";
 import { redact, sensitiveTexts } from "@/modules/transcripts/redact";
+import { FROM_START_DATE } from "@/modules/transcripts/start-date";
 import { parseServices, SERVICE_JSON_SCHEMA, serviceKey, type ListedService, type ServiceDecision, type ServiceKind } from "./contract";
 
 /**
@@ -22,6 +23,7 @@ const PROMPT_VERSION = "services-v2";
 /** Transcribed calls not checked yet, or whose check failed and may be retried (`due`: the retry time has come). */
 const pending = (due: boolean) => sql`
   t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 0
+  and ${FROM_START_DATE}
   and (s.call_id is null or (s.status = 'failed' and s.attempts < ${MAX_SCAN_ATTEMPTS}${due ? sql` and coalesce(s.next_attempt_at, now()) <= now()` : sql``}))`;
 
 /** Transcribed calls not yet checked (or a failed check due again), newest first. */

@@ -46,8 +46,8 @@ export async function OpportunitiesView({ user, sp, timeZone }: Props) {
   const range = await pageRange(sp, { period: "30d" });
   const { start, end } = rangeBounds(range, today, timeZone);
   const periodText = rangeLabel(range);
-  const reason = one("reason") && one("reason")! in NOT_BOOKED_REASONS ? one("reason") : undefined;
-  const page = Math.max(1, Number.parseInt(one("page") ?? "1", 10) || 1);
+  const reason = one("reason") && Object.hasOwn(NOT_BOOKED_REASONS, one("reason")!) ? one("reason") : undefined;
+  const page = Math.min(100_000, Math.max(1, Number.parseInt(one("page") ?? "1", 10) || 1));
   const openCall = one("call")?.slice(0, 40);
   const level = parseOpportunityLevel(one("level"));
   const data = await listOpportunities(user, { level, start, end, reason, page });

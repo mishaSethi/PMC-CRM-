@@ -2,9 +2,10 @@ import "server-only";
 
 import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { leadActivities, leads, teamMembers, users } from "@/db/schema";
+import { leadActivities, leads, teamMembers, teams, users } from "@/db/schema";
 import type { CurrentUser } from "@/lib/auth/dal";
 import { resolveScope, type Scope } from "@/lib/rbac/permissions";
+import { callsScope, scopeWhere } from "@/modules/calls/service";
 
 /** Read side of the Leads module (board, list, detail page). */
 
@@ -31,6 +32,8 @@ export function leadScopeWhere(user: CurrentUser, scope: Scope): SQL | undefined
   const managedTeams = getDb()
     .select({ teamId: teamMembers.teamId })
     .from(teamMembers)
+    // A deactivated team no longer gives its managers access.
+    .innerJoin(teams, and(eq(teams.id, teamMembers.teamId), eq(teams.isActive, true)))
     .where(and(eq(teamMembers.userId, user.id), eq(teamMembers.memberRole, "manager")));
   const teamUsers = getDb().select({ userId: teamMembers.userId }).from(teamMembers).where(inArray(teamMembers.teamId, managedTeams));
   return or(eq(leads.ownerId, user.id), isNull(leads.ownerId), inArray(leads.ownerId, teamUsers));
@@ -58,7 +61,7 @@ export function parseLeadFilters(sp: Record<string, string | string[] | undefine
     owner: one("owner"),
     stage: STAGE_KEYS.includes(stage as StageKey) ? (stage as StageKey) : undefined,
     view: one("view") === "list" ? "list" : "board",
-    page: Math.max(1, Number.parseInt(one("page") ?? "1", 10) || 1),
+    page: Math.min(100_000, Math.max(1, Number.parseInt(one("page") ?? "1", 10) || 1)),
   };
 }
 
@@ -66,7 +69,8 @@ function filterWhere(user: CurrentUser, scope: Scope, f: LeadFilters): SQL | und
   const parts: (SQL | undefined)[] = [leadScopeWhere(user, scope)];
   if (f.q) {
     const digits = f.q.replace(/\D/g, "");
-    const like = `%${f.q}%`;
+    // % and _ typed in the search box are literal characters, not wildcards.
+    const like = `%${f.q.replace(/[\\%_]/g, "\\$&")}%`;
     parts.push(
       or(
         sql`${leads.name} ilike ${like}`,
@@ -163,7 +167,7 @@ export async function listAssignableUsers() {
 
 export async function getLeadForUser(user: CurrentUser, id: string) {
   const scope = leadsScopeFor(user);
-  if (!scope || !/^[0-9a-f-]{36}$/i.test(id)) return null;
+  if (!scope || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
   const [row] = await getDb()
     .select({ ...cardFields, dob: leads.dob, email: leads.email, phoneTail: leads.phoneTail, source: leads.source, bookedFor: leads.bookedFor, patientSembleId: leads.patientSembleId, nextAction: leads.nextAction, createdAt: leads.createdAt, closedAt: leads.closedAt, stageSetManually: leads.stageSetManually })
     .from(leads)
@@ -178,8 +182,22 @@ export type LeadDetail = NonNullable<Awaited<ReturnType<typeof getLeadForUser>>>
  * Every call with the lead's number (both directions), newest first, with its
  * transcript / AI analysis status and – for missed calls – what happened next:
  * the first call-back by the clinic, or the caller ringing again.
+ *
+ * Only calls the user may see under calls.read are listed, plus calls nobody
+ * handled (missed calls, which a lead is worked from); another person's
+ * conversation, AI summary and score stay hidden, as on All Calls. The
+ * "what happened next" look-up still sees every call, so a call-back by a
+ * colleague is not reported as missing.
  */
-export async function leadCallHistory(phoneTail: string) {
+export async function leadCallHistory(user: CurrentUser, phoneTail: string) {
+  const scope = callsScope(user);
+  const scoped = scope && scopeWhere(user, scope);
+  const visible =
+    scope === "all"
+      ? sql`true`
+      : scoped
+        ? sql`(c.xelion_user_ref is null or exists (select 1 from calls where calls.id = c.id and ${scoped}))`
+        : sql`c.xelion_user_ref is null`;
   const { rows } = await getDb().execute(sql`
     with c as (
       select c.*,
@@ -204,6 +222,7 @@ export async function leadCallHistory(phoneTail: string) {
         and (n.direction = 'outbound' or n.outcome = 'answered')
       order by n.started_at limit 1
     ) nx on true
+    where ${visible}
     order by c.started_at desc
     limit 200
   `);

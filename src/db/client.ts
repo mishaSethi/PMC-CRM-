@@ -1,6 +1,7 @@
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { getEnv } from "@/lib/env";
+import { poolConnection } from "./connection";
 import * as schema from "./schema";
 
 export type Database = NodePgDatabase<typeof schema>;
@@ -13,10 +14,15 @@ export function getPool(): Pool {
   if (!globalForDb.__pmcPool) {
     const env = getEnv();
     globalForDb.__pmcPool = new Pool({
-      connectionString: env.DATABASE_URL,
+      ...poolConnection(env.DATABASE_URL, env.DATABASE_CA_CERT),
       max: env.DATABASE_POOL_MAX,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,
+      // Long-lived connections (worker locks, the LISTEN connection) must stay
+      // alive through NAT gateways that drop idle connections silently, such as
+      // DigitalOcean's private-network (VPC) gateway.
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 30_000,
     });
   }
   return globalForDb.__pmcPool;

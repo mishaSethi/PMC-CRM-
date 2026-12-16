@@ -8,3 +8,6 @@ coverage
 *.log
 Dockerfile*
 compose*.yaml
+# Playwright output (sign-in cookies, screenshots): never baked into an image
+test-results
+playwright-report

@@ -3,7 +3,7 @@ import "server-only";
 import { and, count, desc, eq, gte, ilike, inArray, lt, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { cacheLife } from "next/cache";
 import { getDb } from "@/db/client";
-import { callAnalyses, callBookingMatches, calls, sembleBookings, teamMembers } from "@/db/schema";
+import { callAnalyses, callBookingMatches, calls, sembleBookings, teamMembers, teams } from "@/db/schema";
 import type { CurrentUser } from "@/lib/auth/dal";
 import { BOOKING_SOURCES, type BookingSource } from "@/lib/booking-source";
 import { addDays, formatDayRange, parseDay, startOfDayIn, todayIn } from "@/lib/dates";
@@ -133,6 +133,8 @@ export function scopeWhere(user: Pick<CurrentUser, "id">, scope: Scope): SQL | u
   const managedTeams = getDb()
     .select({ teamId: teamMembers.teamId })
     .from(teamMembers)
+    // A deactivated team no longer gives its managers access.
+    .innerJoin(teams, and(eq(teams.id, teamMembers.teamId), eq(teams.isActive, true)))
     .where(and(eq(teamMembers.userId, user.id), eq(teamMembers.memberRole, "manager")));
   const teamUsers = getDb().select({ userId: teamMembers.userId }).from(teamMembers).where(inArray(teamMembers.teamId, managedTeams));
   return or(eq(calls.assignedUserId, user.id), inArray(calls.assignedUserId, teamUsers));
@@ -335,10 +337,13 @@ export async function missedStats(user: CurrentUser, scope: Scope, f: Omit<CallF
   return missedCallbackStats(filterWhere(user, scope, { ...f, outcome: "missed", direction: "inbound", callback: undefined }, timeZone), start);
 }
 
+/** A call id from a URL or a form must be a real UUID before it reaches the database (a malformed one would fail the query). */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** One call, only if the user may see it. */
 export async function getCallForUser(user: CurrentUser, id: string) {
   const scope = callsScope(user);
-  if (!scope) return null;
+  if (!scope || !UUID.test(id)) return null;
   const [row] = await getDb()
     .select({ id: calls.id, xelionOid: calls.xelionOid, recordingAvailable: calls.recordingAvailable })
     .from(calls)
@@ -363,7 +368,7 @@ export async function listPhoneLineNames(): Promise<string[]> {
 /** Everything the call details popup shows, if the user may see the call. */
 export async function getCallDetailForUser(user: CurrentUser, id: string) {
   const scope = callsScope(user);
-  if (!scope) return null;
+  if (!scope || !UUID.test(id)) return null;
   const [row] = await getDb()
     .select({
       id: calls.id,
@@ -413,19 +418,19 @@ export function parseCallFilters(sp: Record<string, string | string[] | undefine
   if (from && to && from > to) [from, to] = [to, from];
   const custom = Boolean(from || to);
   return {
-    period: custom ? "custom" : period && period in PERIODS ? (period as Period) : (defaults.period ?? "30d"),
+    period: custom ? "custom" : period && Object.hasOwn(PERIODS, period) ? (period as Period) : (defaults.period ?? "30d"),
     from: custom ? from : undefined,
     to: custom ? to : undefined,
     direction: direction === "inbound" || direction === "outbound" ? direction : defaults.direction,
-    outcome: outcome && outcome in OUTCOMES ? (outcome as Outcome) : defaults.outcome,
+    outcome: outcome && Object.hasOwn(OUTCOMES, outcome) ? (outcome as Outcome) : defaults.outcome,
     recording: recording === "yes" ? true : recording === "no" ? false : defaults.recording,
     line: one("line")?.slice(0, 100) || undefined,
-    source: source && source in BOOKING_SOURCES ? (source as BookingSource) : undefined,
+    source: source && Object.hasOwn(BOOKING_SOURCES, source) ? (source as BookingSource) : undefined,
     q: one("q")?.slice(0, 100) || undefined,
     staff: one("staff")?.slice(0, 100) || undefined,
-    coach: coach && coach in COACH_FILTERS ? (coach as CoachFilter) : undefined,
-    callback: callback && callback in CALLBACK_STATUSES ? (callback as CallbackStatus) : undefined,
-    tile: show && show in TILES ? (show as Tile) : undefined,
+    coach: coach && Object.hasOwn(COACH_FILTERS, coach) ? (coach as CoachFilter) : undefined,
+    callback: callback && Object.hasOwn(CALLBACK_STATUSES, callback) ? (callback as CallbackStatus) : undefined,
+    tile: show && Object.hasOwn(TILES, show) ? (show as Tile) : undefined,
     page: Number.isInteger(page) && page > 0 && page < 100_000 ? page : 1,
     size: (PAGE_SIZES as readonly number[]).includes(size) ? size : PAGE_SIZE,
   };

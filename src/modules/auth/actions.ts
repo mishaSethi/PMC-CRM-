@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getDb } from "@/db/client";
@@ -15,12 +15,37 @@ import { getSetupAvailability } from "./setup";
 
 const GENERIC_LOGIN_ERROR = "The email or password is incorrect.";
 
+/**
+ * Sign-ins being checked right now, per client address. A burst of parallel
+ * guesses would otherwise all read the failure count before any is written
+ * (and each queues an expensive password check), so only a few may be in
+ * flight per address at once. In memory: one app process serves the CRM.
+ */
+const MAX_PARALLEL_LOGINS_PER_IP = 3;
+const loginsInFlight = new Map<string, number>();
+
+export async function loginAction(prev: FormState, formData: FormData): Promise<FormState> {
+  const key = (await getRequestMeta()).ipAddress ?? "unknown";
+  const running = loginsInFlight.get(key) ?? 0;
+  if (running >= MAX_PARALLEL_LOGINS_PER_IP) {
+    return { error: "Too many sign-in attempts at once. Wait a moment and try again." };
+  }
+  loginsInFlight.set(key, running + 1);
+  try {
+    return await checkLogin(prev, formData);
+  } finally {
+    const left = (loginsInFlight.get(key) ?? 1) - 1;
+    if (left > 0) loginsInFlight.set(key, left);
+    else loginsInFlight.delete(key);
+  }
+}
+
 const loginSchema = z.object({
   email: z.string().trim().toLowerCase().pipe(z.email()),
   password: z.string().min(1).max(256),
 });
 
-export async function loginAction(_prev: FormState, formData: FormData): Promise<FormState> {
+async function checkLogin(_prev: FormState, formData: FormData): Promise<FormState> {
   const parsed = loginSchema.safeParse({ email: formData.get("email"), password: formData.get("password") });
   if (!parsed.success) return { error: "Enter your email address and password." };
   const { email, password } = parsed.data;
@@ -51,7 +76,6 @@ export async function loginAction(_prev: FormState, formData: FormData): Promise
       id: users.id,
       isActive: users.isActive,
       passwordHash: userCredentials.passwordHash,
-      lockedUntil: userCredentials.lockedUntil,
     })
     .from(users)
     .leftJoin(userCredentials, eq(userCredentials.userId, users.id))
@@ -65,7 +89,28 @@ export async function loginAction(_prev: FormState, formData: FormData): Promise
     return { error: GENERIC_LOGIN_ERROR };
   }
 
-  if (account.lockedUntil && account.lockedUntil > new Date()) {
+  // Count this attempt BEFORE checking the password, in one atomic UPDATE, so a
+  // burst of parallel guesses cannot all pass the lockout check before any
+  // failure is written (the row lock serialises them; the 6th sees the lock).
+  // Success resets the count below. No row back = the account is locked.
+  const [slot] = await db
+    .update(userCredentials)
+    .set({
+      failedAttempts: sql`${userCredentials.failedAttempts} + 1`,
+      lockedUntil: sql`case when ${userCredentials.failedAttempts} + 1 >= ${MAX_FAILED_LOGINS}
+        then now() + make_interval(mins => ${LOCKOUT_MINUTES}) else null end`,
+    })
+    .where(
+      and(
+        eq(userCredentials.userId, account.id),
+        or(isNull(userCredentials.lockedUntil), lte(userCredentials.lockedUntil, sql`now()`)),
+      ),
+    )
+    .returning({ failedAttempts: userCredentials.failedAttempts });
+
+  if (!slot) {
+    // Same time as a real check, so a locked account does not answer faster.
+    await verifyPassword(password, await getDummyHash());
     await writeAudit(db, {
       actorType: "system",
       action: "auth.login_failed",
@@ -79,14 +124,7 @@ export async function loginAction(_prev: FormState, formData: FormData): Promise
 
   const valid = await verifyPassword(password, account.passwordHash);
   if (!valid || !account.isActive) {
-    await db
-      .update(userCredentials)
-      .set({
-        failedAttempts: sql`${userCredentials.failedAttempts} + 1`,
-        lockedUntil: sql`case when ${userCredentials.failedAttempts} + 1 >= ${MAX_FAILED_LOGINS}
-          then now() + make_interval(mins => ${LOCKOUT_MINUTES}) else null end`,
-      })
-      .where(eq(userCredentials.userId, account.id));
+    // (The failure was already counted when the attempt was reserved above.)
     await writeAudit(db, {
       actorType: "system",
       action: "auth.login_failed",

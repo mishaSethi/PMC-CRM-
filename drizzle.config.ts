@@ -1,4 +1,5 @@
 import { defineConfig } from "drizzle-kit";
+import { migrationCredentials } from "./src/db/connection";
 
 // Load .env when running on the host; inside containers DATABASE_URL is injected.
 try {
@@ -16,7 +17,8 @@ export default defineConfig({
   schema: "./src/db/schema/index.ts",
   out: "./drizzle",
   casing: "snake_case",
-  dbCredentials: { url: process.env.DATABASE_URL },
+  // A managed database (DATABASE_CA_CERT set) is reached over verified TLS.
+  dbCredentials: migrationCredentials(process.env.DATABASE_URL, process.env.DATABASE_CA_CERT || undefined),
   strict: true,
   verbose: true,
 });

@@ -7,7 +7,7 @@ import { SESSION_COOKIE } from "@/lib/auth/tokens";
  * Action and Route Handler checks the session against the database itself.
  */
 
-const PUBLIC_PATHS = ["/login", "/setup", "/api/health"];
+const PUBLIC_PATHS = ["/login", "/setup", "/forgot-password", "/reset-password", "/api/health"];
 
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;

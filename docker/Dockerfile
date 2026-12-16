@@ -14,6 +14,9 @@ RUN npm ci
 
 FROM deps AS tools
 COPY . .
+# Migrations, the seed and the workers need no root rights: run as the image's
+# unprivileged "node" user (files stay root-owned, so they cannot be altered).
+USER node
 CMD ["npm", "run", "db:migrate"]
 
 FROM deps AS builder

@@ -204,7 +204,7 @@ test.describe("signed in", () => {
     await rows.first().getByRole("link", { name: /^(View|Transcript)$/ }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByText(/Incoming call|Outgoing call/)).toBeVisible();
+    await expect(dialog.getByText(/^(Incoming|Outgoing) call/).first()).toBeVisible();
     await dialog.getByRole("link", { name: "Close" }).or(dialog.getByRole("button", { name: "Close" })).first().click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(errors).toEqual([]);

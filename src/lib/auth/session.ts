@@ -18,6 +18,13 @@ export type RequestMeta = { ipAddress?: string; userAgent?: string };
 /** Client IP and browser, recorded on sessions and audit entries. */
 export async function getRequestMeta(): Promise<RequestMeta> {
   const h = await headers();
+  // Behind a hosting platform that sets its own client-IP header (DigitalOcean:
+  // do-connecting-ip) that header is the trustworthy one.
+  const platformHeader = getEnv().CLIENT_IP_HEADER;
+  const platformIp = platformHeader ? h.get(platformHeader)?.trim() : undefined;
+  if (platformIp) {
+    return { ipAddress: platformIp.slice(0, 64), userAgent: h.get("user-agent")?.slice(0, 300) ?? undefined };
+  }
   // The LAST entry is the one added by our own reverse proxy (it appends the
   // address it saw). Earlier entries come from the client and can be forged.
   const forwarded = h.get("x-forwarded-for")?.split(",").at(-1)?.trim();

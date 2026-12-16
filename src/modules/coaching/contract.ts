@@ -208,7 +208,7 @@ export type TranscriptSides = { staff: string; caller: string; all: string };
 /** Checks Grok's answer for one call. `sides` is the transcript as given to Grok, squashed, per speaker. */
 export function parseCallCoaching(raw: unknown, sides: TranscriptSides): CallCoachingNotes {
   const a = CallAnswer.parse(raw);
-  const outcome = a.outcome in OUTCOMES ? a.outcome : "other";
+  const outcome = Object.hasOwn(OUTCOMES, a.outcome) ? a.outcome : "other";
   // When roles could not be told apart, a quote is checked against the whole call.
   const staffSide = sides.staff || sides.all;
   const callerSide = sides.caller || sides.all;
@@ -242,7 +242,7 @@ export function parseCallCoaching(raw: unknown, sides: TranscriptSides): CallCoa
     moments: a.moments
       .slice(0, 2)
       .map((m) => ({
-        type: (m.type in MOMENT_TYPES ? m.type : "other") as CoachingMomentType,
+        type: (Object.hasOwn(MOMENT_TYPES, m.type) ? m.type : "other") as CoachingMomentType,
         callerSaid: quoteIn(m.caller_said, callerSide),
         staffSaid: quoteIn(m.staff_said, staffSide),
         couldSay: clip(m.could_say, LIMITS.couldSay + 5) ?? "",

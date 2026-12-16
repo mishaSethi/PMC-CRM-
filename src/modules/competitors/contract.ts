@@ -127,7 +127,7 @@ export function parseClinics(raw: unknown, opts: { transcript: string; pmcSites:
       name,
       nameKey,
       mentionedAs,
-      kind: (c.kind in COMPETITOR_KINDS ? c.kind : "other") as CompetitorKind,
+      kind: (Object.hasOwn(COMPETITOR_KINDS, c.kind) ? c.kind : "other") as CompetitorKind,
       saidBy: c.said_by === "caller" || c.said_by === "staff" ? c.said_by : null,
       context: c.context.replace(/\s+/g, " ").trim().slice(0, 300) || null,
       quote: quote && text.includes(collapse(quote)) ? quote : null,

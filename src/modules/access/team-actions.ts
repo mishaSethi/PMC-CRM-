@@ -10,8 +10,12 @@ import { can, getCurrentUser, type CurrentUser } from "@/lib/auth/dal";
 import { getRequestMeta } from "@/lib/auth/session";
 import { fieldErrorsOf, type FormState } from "@/lib/form-state";
 import { writeAudit } from "@/modules/audit/service";
-import { teamHref } from "./rules";
-import { getTeam, isUuid } from "./service";
+import { resolveScope } from "@/lib/rbac/permissions";
+import { holdsAll, teamHref } from "./rules";
+import { getTeam, isUuid, permissionsOfUser } from "./service";
+
+/** Team-scoped permissions whose reach a team manager widens. */
+const TEAM_SCOPED = ["calls.read", "leads.read", "leads.update", "callbacks.read", "callbacks.update", "opportunities.read", "opportunities.update"];
 
 /**
  * Settings › Teams. A team's managers see the calls, leads, callbacks and
@@ -110,6 +114,16 @@ export async function saveTeamMemberAction(_prev: FormState, formData: FormData)
   ]);
   if (!team) return { error: "That team does not exist." };
   if (!user || !user.isActive) return { error: "That user does not exist or is deactivated." };
+  // Team membership widens a manager's access, so it must not be a way to reach
+  // data you could not see: no adding or re-roling people who hold permissions
+  // you do not, and no making yourself a manager when that would widen your own
+  // "team" scope (ask another administrator).
+  if (!holdsAll(actor.permissions, await permissionsOfUser(db, userId))) {
+    return { error: "You cannot change team membership for someone with more permissions than you." };
+  }
+  if (userId === actor.id && role.data === "manager" && TEAM_SCOPED.some((base) => resolveScope(actor.permissions, base) === "team")) {
+    return { error: "You cannot make yourself a team manager. Ask another administrator." };
+  }
 
   const [existing] = await db
     .select({ memberRole: teamMembers.memberRole })

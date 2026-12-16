@@ -16,13 +16,15 @@
     "worker": "node --env-file-if-exists=.env --import tsx scripts/xelion-worker.ts",
     "worker:semble": "node --env-file-if-exists=.env --import tsx scripts/semble-worker.ts",
     "worker:transcription": "node --env-file-if-exists=.env --import tsx scripts/transcription-worker.ts",
-    "worker:crm": "node --env-file-if-exists=.env --import tsx scripts/crm-worker.ts"
+    "worker:crm": "node --env-file-if-exists=.env --import tsx scripts/crm-worker.ts",
+    "worker:all": "node --env-file-if-exists=.env --import tsx scripts/run-workers.ts"
   },
   "dependencies": {
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.4",
     "lucide-react": "^1.86.0",
     "next": "16.4.6",
+    "nodemailer": "^10.6.7",
     "pg": "^8.23.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -33,6 +35,7 @@
     "@playwright/test": "^1.65.2",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^24.19.4",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",

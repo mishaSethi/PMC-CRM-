@@ -1,9 +1,10 @@
 "use server";
 
+import { errorText } from "@/lib/error-text";
 import { and, eq, gte } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { getDb } from "@/db/client";
-import { callTranscripts, externalProcessors } from "@/db/schema";
+import { callTranscripts, externalProcessors, transcriptionState } from "@/db/schema";
 import { ASSEMBLYAI_PROCESSOR, AssemblyAIError } from "@/integrations/assemblyai/client";
 import { assertProcessorApproved, ProcessorNotApprovedError } from "@/integrations/processor-gate";
 import { XelionError } from "@/integrations/xelion/client";
@@ -86,8 +87,8 @@ export async function transcribeCallAction(callId: string): Promise<FormState> {
         : err instanceof AssemblyAIError
           ? `AssemblyAI: ${err.message}`
           : "The call could not be transcribed. Please try again later.";
-    await writeTranscriptionLog({ kind: "manual", ok: false, startedAt, failed: 1, detail: `${user.name} tried to transcribe a call: ${err instanceof Error ? err.message : String(err)}` }).catch(() => undefined);
-    console.error("[transcripts] manual transcription failed", err);
+    await writeTranscriptionLog({ kind: "manual", ok: false, startedAt, failed: 1, detail: `${user.name} tried to transcribe a call: ${errorText(err)}` }).catch(() => undefined);
+    console.error("[transcripts] manual transcription failed", errorText(err));
     return { error: message };
   }
 }
@@ -145,3 +146,41 @@ export async function setAssemblyAIApprovalAction(approve: boolean): Promise<For
   return { ok: true, message: approve ? "AssemblyAI approved." : "AssemblyAI suspended. No more calls are sent for transcription." };
 }
 
+
+/**
+ * Settings → AssemblyAI: the date calls are transcribed from. Moving it earlier
+ * queues every older answered call with a recording (a one-off AssemblyAI and
+ * Grok cost); moving it later stops calls before it from being sent.
+ */
+export async function setTranscriptionStartDateAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const user = await userWith("settings.manage");
+  if (!user) return NOT_ALLOWED;
+  const value = String(formData.get("fromDate") ?? "").trim();
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00Z`) : null;
+  if (!day || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== value) return { error: "Enter a valid date." };
+  if (value < "2020-01-01") return { error: "Choose a date from 2020 onwards." };
+  if (day.getTime() > Date.now()) return { error: "The date cannot be in the future." };
+  const db = getDb();
+  const [before] = await db.select({ fromDate: transcriptionState.fromDate }).from(transcriptionState).where(eq(transcriptionState.id, 1));
+  if (before?.fromDate === value) return { ok: true, message: `Calls are already transcribed from ${value}.` };
+  await updateTranscriptionState({ fromDate: value });
+  await writeTranscriptionLog({ kind: "settings", startedAt: new Date(), detail: `${user.name} set calls to be transcribed from ${value} (was ${before?.fromDate ?? "not set"})` });
+  await writeAudit(db, {
+    actorType: "user",
+    actorUserId: user.id,
+    action: "transcription.start_date_changed",
+    entityType: "integration",
+    entityId: "assemblyai",
+    before: { fromDate: before?.fromDate ?? null },
+    after: { fromDate: value },
+    ...(await getRequestMeta()),
+  });
+  refresh();
+  return {
+    ok: true,
+    message:
+      before?.fromDate && value < before.fromDate
+        ? `Calls are now transcribed from ${value}. Older calls are queued and follow automatically.`
+        : `Calls are now transcribed from ${value}.`,
+  };
+}

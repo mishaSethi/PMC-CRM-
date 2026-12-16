@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { ArrowDownLeft, ArrowUpRight, MapPin, Stethoscope } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, ChevronRight, MapPin, Stethoscope } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -93,6 +93,8 @@ async function ServicesSection({ searchParams }: { searchParams: PageProps<"/key
   const kinds: [ServiceKind | undefined, string][] = [[undefined, "All mentions"], ...(Object.entries(SERVICE_KINDS) as [ServiceKind, string][])];
   const isNotOffered = (name: string) => notOffered.has(serviceKey(name));
   const countOf = new Map(stats.offered.filter((s) => s.serviceId).map((s) => [s.serviceId!, s.mentions]));
+  // The mention key of each listed service, to open its calls from the service cards.
+  const keyOf = new Map(stats.offered.filter((s) => s.serviceId).map((s) => [s.serviceId!, s.key]));
   const total = groups.reduce((n, g) => n + g.items.length, 0);
   const { totals } = stats;
 
@@ -151,45 +153,7 @@ async function ServicesSection({ searchParams }: { searchParams: PageProps<"/key
         />
       </section>
 
-      {serviceCalls && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="text-sm font-semibold text-slate-900">Services discussed on calls</h2>
-          {serviceCalls.length === 0 ? (
-            <p className="mt-2 text-sm text-slate-500">No services found on calls in this period yet.</p>
-          ) : (
-            <ul className="mt-3 flex flex-wrap gap-2">
-              {serviceCalls.map((c) => {
-                const on = f.service === c.key;
-                return (
-                  <li key={`${c.kind}-${c.key}`}>
-                    <Link
-                      // Pressing the selected service again closes its calls.
-                      href={on ? href({ service: undefined, kind: undefined, page: undefined }) : href({ service: c.key, kind: undefined, page: undefined }) + "#mentions"}
-                      title={`${SERVICE_KINDS[c.kind]} · ${c.calls} call${c.calls === 1 ? "" : "s"}${c.lastAt ? `, last ${formatDateTime(c.lastAt, timeZone)}` : ""}`}
-                      className={clsx(
-                        "inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm ring-1 ring-inset",
-                        on
-                          ? "bg-brand-600 font-medium text-white ring-brand-600"
-                          : c.kind === "not_offered"
-                            ? "bg-rose-50/60 text-slate-700 ring-rose-200 hover:bg-rose-50"
-                            : "bg-white text-slate-700 ring-slate-300 hover:bg-slate-50",
-                      )}
-                    >
-                      {c.name}
-                      <span className={clsx("rounded-full px-1.5 text-xs tabular-nums", on ? "bg-white/20" : "bg-slate-100 text-slate-600")}>{c.calls}</span>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {serviceCalls.length > 0 && !f.service && (
-            <p className="mt-3 text-xs text-slate-500">Click a service to see each call it was discussed on. Pink ones are services the clinic does not offer.</p>
-          )}
-        </section>
-      )}
-
-      {/* The calls list opens only for the service picked above (or in the ranked lists). */}
+      {/* The calls list opens only for a service picked in the lists above or in the clinic's services below. */}
       {mentions && (
         <>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Type of mention">
@@ -205,8 +169,11 @@ async function ServicesSection({ searchParams }: { searchParams: PageProps<"/key
           </div>
 
           <section id="mentions" className="scroll-mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <header className="border-b border-slate-100 px-5 py-3">
-              <h2 className="text-sm font-semibold text-slate-900">
+            <header className="flex items-center gap-3 border-b border-slate-100 px-5 py-3">
+              <Link href={href({ service: undefined, kind: undefined, page: undefined })} scroll={false} className="order-last text-sm font-semibold text-slate-500 hover:text-slate-800">
+                Close ×
+              </Link>
+              <h2 className="flex-1 text-sm font-semibold text-slate-900">
                 {mentions.total.toLocaleString("en-GB")} call{mentions.total === 1 ? "" : "s"}
                 {selected && <span className="font-normal text-slate-600"> about {selected.name}</span>}
                 {f.kind && <span className="font-normal text-slate-600"> · {SERVICE_KINDS[f.kind]}</span>}
@@ -326,11 +293,19 @@ async function ServicesSection({ searchParams }: { searchParams: PageProps<"/key
       {groups.length === 0 ? (
         <p className="rounded-2xl border border-slate-200 bg-white px-5 py-10 text-center text-sm text-slate-500 shadow-sm">No services yet.</p>
       ) : (
-        <div className="space-y-4">
-          <p className="text-sm text-slate-500">
-            The clinic&apos;s services · {groups.length} categories · {total} services · figures are mentions in {periodText}
-          </p>
-          <div className="grid items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+        <details className="group rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <summary className="flex cursor-pointer list-none items-center gap-3 rounded-2xl px-5 py-4 hover:bg-slate-50 [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="size-4 shrink-0 text-slate-500 transition-transform group-open:rotate-90" aria-hidden />
+            <span className="flex-1">
+              <span className="block text-sm font-semibold text-slate-900">Our services</span>
+              <span className="block text-xs text-slate-500">
+                {groups.length} categories · {total} services · figures are mentions in {periodText}. Click a service to see its calls.
+              </span>
+            </span>
+            <span className="text-xs font-medium text-brand-700 group-open:hidden">Show</span>
+            <span className="hidden text-xs font-medium text-brand-700 group-open:inline">Hide</span>
+          </summary>
+          <div className="grid items-start gap-4 border-t border-slate-100 bg-slate-50/40 p-4 lg:grid-cols-2 2xl:grid-cols-3">
             {groups.map((g, i) => (
               <section key={g.id} className="rounded-2xl border border-slate-200 bg-white shadow-sm">
                 <div className="flex items-center gap-3 border-b border-slate-100 px-5 py-4">
@@ -352,7 +327,16 @@ async function ServicesSection({ searchParams }: { searchParams: PageProps<"/key
                         key={s.id}
                         className={clsx("inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-sm ring-1", isNotOffered(s.name) ? "bg-rose-50/60 text-slate-500 ring-rose-200" : "bg-slate-50 text-slate-700 ring-slate-200")}
                       >
-                        <span className={clsx(isNotOffered(s.name) && "line-through decoration-rose-300")}>{s.name}</span>
+                        {serviceCalls && keyOf.has(s.id) ? (
+                          <Link
+                            href={href({ service: keyOf.get(s.id), kind: undefined, page: undefined }) + "#mentions"}
+                            className={clsx("hover:text-brand-700 hover:underline", isNotOffered(s.name) && "line-through decoration-rose-300")}
+                          >
+                            {s.name}
+                          </Link>
+                        ) : (
+                          <span className={clsx(isNotOffered(s.name) && "line-through decoration-rose-300")}>{s.name}</span>
+                        )}
                         {isNotOffered(s.name) && (
                           <span className="rounded bg-rose-100 px-1 text-[10px] font-medium text-rose-800" title="Moved to Negative services: counted as a service the clinic does not offer">
                             Not offered
@@ -370,7 +354,7 @@ async function ServicesSection({ searchParams }: { searchParams: PageProps<"/key
               </section>
             ))}
           </div>
-        </div>
+        </details>
       )}
     </div>
   );

@@ -21,7 +21,7 @@ const NOT_ALLOWED: FormState = { error: "You do not have permission to change th
 /** The lead, if the user may edit it (leads.update within their scope). */
 async function editableLead(user: CurrentUser, id: string) {
   const scope = resolveScope(user.permissions, "leads.update");
-  if (!scope || !/^[0-9a-f-]{36}$/i.test(id)) return null;
+  if (!scope || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
   const [row] = await getDb()
     .select({ id: leads.id, stage: leads.stage, ownerId: leads.ownerId, name: leads.name })
     .from(leads)
@@ -44,7 +44,7 @@ export async function moveLeadAction(leadId: string, stage: StageKey, lostReason
   const lead = await editableLead(user, leadId);
   if (!lead) return NOT_ALLOWED;
   if (!STAGE_KEYS.includes(stage)) return { error: "Unknown stage." };
-  if (stage === "lost" && !(lostReason && lostReason in NOT_BOOKED_REASONS)) return { error: "Choose why the lead was lost." };
+  if (stage === "lost" && !(lostReason && Object.hasOwn(NOT_BOOKED_REASONS, lostReason))) return { error: "Choose why the lead was lost." };
   if (lead.stage === stage) return { ok: true };
   try {
     await getDb()

@@ -26,6 +26,6 @@ export default function LoginPage({ searchParams }: PageProps<"/login">) {
 async function LoginGate({ searchParams }: { searchParams: PageProps<"/login">["searchParams"] }) {
   if (await getCurrentUser()) redirect("/dashboard");
   if ((await getSetupAvailability()).state !== "done") redirect("/setup");
-  const { next } = await searchParams;
-  return <LoginForm next={safeRedirectPath(Array.isArray(next) ? next[0] : next)} />;
+  const { next, reset } = await searchParams;
+  return <LoginForm next={safeRedirectPath(Array.isArray(next) ? next[0] : next)} passwordReset={reset === "done"} />;
 }

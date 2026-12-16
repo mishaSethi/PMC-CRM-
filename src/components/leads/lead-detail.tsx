@@ -40,7 +40,7 @@ function Panel({ title, children, action }: { title: string; children: ReactNode
 export async function LeadDetail({ id, openCall, user, tz }: { id: string; openCall?: string; user: CurrentUser; tz: string }) {
   const lead = await getLeadForUser(user, id);
   if (!lead) notFound();
-  const [history, activity, owners] = await Promise.all([leadCallHistory(lead.phoneTail), leadActivityLog(lead.id), listAssignableUsers()]);
+  const [history, activity, owners] = await Promise.all([leadCallHistory(user, lead.phoneTail), leadActivityLog(lead.id), listAssignableUsers()]);
   const canEdit = resolveScope(user.permissions, "leads.update") !== null;
   const at = (d: Date | null) => formatDateTime(d, tz);
   const missed = history.filter((c) => c.direction === "inbound" && (c.outcome === "missed" || c.outcome === "voicemail"));

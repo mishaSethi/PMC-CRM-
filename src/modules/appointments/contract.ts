@@ -113,7 +113,7 @@ export function parseAppointments(raw: unknown, { transcript, callDay }: { trans
   const out: CallAppointment[] = [];
   const seen = new Set<string>();
   for (const x of a.appointments) {
-    if (!(x.status in APPOINTMENT_STATUSES)) continue;
+    if (!Object.hasOwn(APPOINTMENT_STATUSES, x.status)) continue;
     const dateAsSaid = clean(x.date_as_said, 80);
     const timeAsSaid = clean(x.time_as_said, 80);
     // A day/time must come from words actually on the call (speech-to-text is copied as is).

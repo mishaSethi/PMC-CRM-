@@ -67,6 +67,8 @@ export async function callsNeedingAnalysis(limit: number): Promise<string[]> {
     join calls c on c.id = t.call_id
     left join call_analyses a on a.call_id = t.call_id
     where t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 0
+      -- Same start date as transcription (Settings → AssemblyAI), so older calls are not analysed.
+      and c.started_at >= (select from_date from transcription_state where id = 1)
       and (a.id is null or (a.status = 'failed' and a.attempts < ${MAX_ATTEMPTS} and coalesce(a.next_attempt_at, now()) <= now()))
     order by c.started_at desc
     limit ${limit}
@@ -78,8 +80,10 @@ export async function analysisBacklog(): Promise<number> {
   const { rows } = await getDb().execute(sql`
     select count(*)::int as n
     from call_transcripts t
+    join calls c on c.id = t.call_id
     left join call_analyses a on a.call_id = t.call_id
     where t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 0
+      and c.started_at >= (select from_date from transcription_state where id = 1)
       and (a.id is null or (a.status = 'failed' and a.attempts < ${MAX_ATTEMPTS}))
   `);
   return (rows[0] as { n: number }).n;

@@ -1,5 +1,6 @@
 "use server";
 
+import { errorText } from "@/lib/error-text";
 import { eq } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { getDb } from "@/db/client";
@@ -69,8 +70,8 @@ export async function analyseCallAction(callId: string): Promise<FormState> {
     refresh();
     return r.status === "completed" ? { ok: true, message: "Analysis ready." } : { error: r.error ?? "The call could not be analysed." };
   } catch (err) {
-    await writeAnalysisLog({ kind: "manual", ok: false, startedAt, failed: 1, detail: `${user.name} tried to analyse a call: ${err instanceof Error ? err.message : String(err)}` }).catch(() => undefined);
-    console.error("[analysis] manual analysis failed", err);
+    await writeAnalysisLog({ kind: "manual", ok: false, startedAt, failed: 1, detail: `${user.name} tried to analyse a call: ${errorText(err)}` }).catch(() => undefined);
+    console.error("[analysis] manual analysis failed", errorText(err));
     return { error: err instanceof XaiError ? err.message : "The call could not be analysed. Please try again later." };
   }
 }

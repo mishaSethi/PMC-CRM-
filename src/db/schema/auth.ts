@@ -57,6 +57,27 @@ export const sessions = pgTable(
   (t) => [index().on(t.userId), index().on(t.expiresAt)],
 );
 
+/**
+ * "Forgot password" links. The email holds a random token; only its SHA-256
+ * hash is stored. A token works once (usedAt) and only until expiresAt. Asking
+ * for a new link removes the user's earlier unused ones.
+ */
+export const passwordResetTokens = pgTable(
+  "password_reset_tokens",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text().notNull().unique(),
+    createdAt: timestamp({ withTimezone: true }).defaultNow().notNull(),
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    usedAt: timestamp({ withTimezone: true }),
+    requestedIp: text(),
+  },
+  (t) => [index().on(t.userId), index().on(t.expiresAt)],
+);
+
 /** Profile picture. Small (resized in the browser, max 512 KB), served only to signed-in users. */
 export const userAvatars = pgTable(
   "user_avatars",

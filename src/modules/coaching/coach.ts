@@ -3,6 +3,7 @@ import { getDb } from "@/db/client";
 import { callCoaching, staffCoachingSummaries, type CallCoachingNotes } from "@/db/schema";
 import { generateJson, XaiError } from "@/integrations/xai/client";
 import { redact, sensitiveTexts } from "@/modules/transcripts/redact";
+import { FROM_START_DATE } from "@/modules/transcripts/start-date";
 import { CALL_COACHING_JSON_SCHEMA, MOMENT_TYPES, OUTCOMES, parseCallCoaching, parseStaffSummary, QUALITY_CHECKS, qualityScore, squash, SUMMARY_JSON_SCHEMA } from "./contract";
 
 /**
@@ -36,6 +37,7 @@ const SUMMARY_MAX_CALLS = 40;
 /** Every transcribed call a staff member handled, whatever its length (anything was said on it). */
 const WANTED = sql`
   t.status = 'completed' and jsonb_array_length(coalesce(t.turns, '[]'::jsonb)) > 0
+  and ${FROM_START_DATE}
   and c.xelion_user_ref is not null`;
 /** Left "not coachable" by an older prompt: coached again now that every call is coached. */
 const RECOACH = sql`(k.status = 'completed' and not k.coachable and k.prompt_version is distinct from ${CALL_PROMPT})`;

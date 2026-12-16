@@ -83,7 +83,7 @@ export function parseMentionFilters(sp: Record<string, string | string[] | undef
   return {
     start: null,
     end: null,
-    competitor: competitor && /^[0-9a-f-]{36}$/i.test(competitor) ? competitor : undefined,
+    competitor: competitor && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(competitor) ? competitor : undefined,
     kind: (KINDS as readonly string[]).includes(kind ?? "") ? (kind as CompetitorKind) : undefined,
     page: Number.isInteger(page) && page > 0 && page < 10_000 ? page : 1,
   };

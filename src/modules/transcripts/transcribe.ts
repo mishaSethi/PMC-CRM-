@@ -4,6 +4,7 @@ import { appSettings, calls, callTranscripts, transcriptionLog, transcriptionSta
 import { AssemblyAIError, transcribeAudio, type Transcript } from "@/integrations/assemblyai/client";
 import { XelionError, type XelionClient } from "@/integrations/xelion/client";
 import { writeAudit } from "@/modules/audit/service";
+import { HIDDEN_TEXT, redact, SENSITIVE_ENTITY_TYPES, sensitiveTexts } from "./redact";
 
 /**
  * Transcribing calls (shared by the transcription worker and the "Transcribe
@@ -155,8 +156,17 @@ function toRows(t: Transcript, direction: "inbound" | "outbound", channels: bool
     sentiment: s.sentiment,
     confidence: s.confidence,
   }));
-  const entities: TranscriptEntity[] = (t.entities ?? []).map((e) => ({ type: e.entity_type, text: e.text, start: e.start, end: e.end }));
-  return { turns, sentences, entities };
+  const found: TranscriptEntity[] = (t.entities ?? []).map((e) => ({ type: e.entity_type, text: e.text, start: e.start, end: e.end }));
+  // Card numbers, security codes, expiry dates, bank details and passwords are
+  // blanked BEFORE saving (never stored, PCI DSS), not only when shown or sent
+  // on. The entities keep their type and position but not the words.
+  const secrets = sensitiveTexts(found);
+  const entities = found.map((e) => (SENSITIVE_ENTITY_TYPES.has(e.type) ? { ...e, text: HIDDEN_TEXT } : e));
+  return {
+    turns: turns.map((u) => ({ ...u, text: redact(u.text, secrets) })),
+    sentences: sentences.map((s) => ({ ...s, text: redact(s.text, secrets) })),
+    entities,
+  };
 }
 
 // ------------------------------------------------------------------ transcribe one call

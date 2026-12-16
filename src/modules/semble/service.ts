@@ -1,6 +1,7 @@
 import "server-only";
 
 import { and, asc, count, desc, eq, exists, gte, ilike, inArray, isNotNull, lt, max, notExists, or, sql, type SQL } from "drizzle-orm";
+import { cacheLife } from "next/cache";
 import { getDb } from "@/db/client";
 import { calls, externalProcessors, sembleBookings, semblePatients, sembleSyncLog } from "@/db/schema";
 import { phoneDigits } from "@/integrations/semble/mapper";
@@ -44,8 +45,8 @@ export function parsePatientFilters(sp: SP): PatientFilters {
   const sort = one(sp, "sort");
   return {
     q: one(sp, "q")?.trim().slice(0, 100) || undefined,
-    show: show && show in PATIENT_SHOW ? (show as PatientShow) : "all",
-    sort: sort && sort in PATIENT_SORT ? (sort as PatientSort) : "name",
+    show: show && Object.hasOwn(PATIENT_SHOW, show) ? (show as PatientShow) : "all",
+    sort: sort && Object.hasOwn(PATIENT_SORT, sort) ? (sort as PatientSort) : "name",
     page: pageOf(sp),
   };
 }
@@ -177,13 +178,13 @@ export function parseBookingFilters(sp: SP): BookingFilters {
   let from = parseDay(one(sp, "from"));
   let to = parseDay(one(sp, "to"));
   if (from && to && from > to) [from, to] = [to, from];
-  const chosen = period && period in BOOKING_PERIODS ? (period as BookingPeriod) : undefined;
+  const chosen = period && Object.hasOwn(BOOKING_PERIODS, period) ? (period as BookingPeriod) : undefined;
   return {
     // Dates given without a period mean a custom range; a link from a patient shows all their bookings.
     period: chosen ?? (from || to ? "custom" : patient ? "all" : "upcoming"),
     from,
     to,
-    state: state && state in BOOKING_STATES ? (state as BookingState) : "active",
+    state: state && Object.hasOwn(BOOKING_STATES, state) ? (state as BookingState) : "active",
     clinician: one(sp, "clinician")?.trim().slice(0, 200) || undefined,
     location: one(sp, "location")?.trim().slice(0, 200) || undefined,
     patient,
@@ -336,6 +337,9 @@ export async function bookingCounts(f: BookingFilters, timeZone: string) {
 
 /** Clinician and location names for the filter lists. */
 export async function bookingFilterOptions(): Promise<{ clinicians: string[]; locations: string[] }> {
+  "use cache";
+  // Reads every booking but changes only when a new clinician or location appears.
+  cacheLife("minutes");
   const db = getDb();
   const [clinicians, locations] = await Promise.all([
     db.selectDistinct({ v: sembleBookings.doctorName }).from(sembleBookings).where(isNotNull(sembleBookings.doctorName)).orderBy(sembleBookings.doctorName),
@@ -505,7 +509,7 @@ export function parseLogFilters(sp: SP): { kind: LogKindFilter; page: number } {
   const kind = one(sp, "log");
   const page = Number(one(sp, "logPage"));
   return {
-    kind: kind && kind in LOG_KINDS ? (kind as LogKindFilter) : "all",
+    kind: kind && Object.hasOwn(LOG_KINDS, kind) ? (kind as LogKindFilter) : "all",
     page: Number.isInteger(page) && page > 0 && page < 100_000 ? page : 1,
   };
 }

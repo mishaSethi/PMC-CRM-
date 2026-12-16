@@ -35,6 +35,14 @@ const envSchema = z.object({
       message: "DATABASE_URL must be a postgres:// connection string",
     }),
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+  // CA certificate (PEM) of a managed database such as DigitalOcean's. When set,
+  // the connection uses TLS and checks the server certificate against it.
+  DATABASE_CA_CERT: optionalSecret,
+
+  // Request header that holds the real visitor IP, set by the hosting platform's
+  // edge (DigitalOcean App Platform: do-connecting-ip). Leave empty when the app
+  // is not behind such a platform: a visitor could otherwise forge the header.
+  CLIENT_IP_HEADER: optionalText,
 
   // Public address of the app. An https:// address makes the login cookie
   // "Secure" (sent over HTTPS only).
@@ -115,6 +123,21 @@ const envSchema = z.object({
   SEMBLE_BOOKINGS_FROM: z.iso.date().default("2020-01-01"),
   // … up to this many days in the future.
   SEMBLE_BOOKINGS_DAYS_AHEAD: z.coerce.number().int().min(0).max(1825).default(365),
+
+  // Outgoing email (password reset links). Any SMTP service, e.g. Microsoft
+  // 365 (smtp.office365.com:587) or Google Workspace (smtp.gmail.com:465).
+  // Without SMTP_HOST and MAIL_FROM, "Forgot password?" tells people to ask an
+  // administrator instead.
+  SMTP_HOST: optionalText,
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  // true = TLS from the start (port 465). false = STARTTLS, which is then required.
+  SMTP_SECURE: flag,
+  SMTP_USER: optionalText,
+  SMTP_PASSWORD: optionalSecret,
+  // Sender, e.g. "PMC CRM <crm@privatemedicalclinic.co.uk>".
+  MAIL_FROM: optionalText,
+  // Only for a local test mail catcher without TLS. Never set this in production.
+  SMTP_ALLOW_INSECURE: flag,
 });
 
 export type Env = z.infer<typeof envSchema>;

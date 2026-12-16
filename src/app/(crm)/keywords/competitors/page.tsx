@@ -155,34 +155,7 @@ async function Competitors({ searchParams }: { searchParams: PageProps<"/keyword
         {" · "}Private Medical Clinic and its own sites are never counted.
       </p>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="text-sm font-semibold text-slate-900">Clinics named on calls</h2>
-        {clinics.length === 0 ? (
-          <p className="mt-2 text-sm text-slate-500">No other clinics found yet.</p>
-        ) : (
-          <ul className="mt-3 flex flex-wrap gap-2">
-            {clinics.map((c) => (
-              <li key={c.id}>
-                <Link
-                  // Pressing the selected clinic again closes its mentions.
-                  href={f.competitor === c.id ? href({ competitor: undefined, kind: undefined, page: undefined }) : href({ competitor: c.id, page: undefined }) + "#mentions"}
-                  title={`${c.calls} call${c.calls === 1 ? "" : "s"}${c.lastAt ? `, last ${formatDateTime(c.lastAt, timeZone)}` : ""}`}
-                  className={clsx(
-                    "inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm ring-1 ring-inset",
-                    f.competitor === c.id ? "bg-brand-600 font-medium text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-300 hover:bg-slate-50",
-                  )}
-                >
-                  {c.name}
-                  <span className={clsx("rounded-full px-1.5 text-xs tabular-nums", f.competitor === c.id ? "bg-white/20" : "bg-slate-100 text-slate-600")}>{c.calls}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-        {clinics.length > 0 && !f.competitor && <p className="mt-3 text-xs text-slate-500">Click a clinic to see each call it was mentioned on.</p>}
-      </section>
-
-      {/* The mentions list opens only for the clinic picked above (or linked from a call's label). */}
+      {/* The mentions list opens only for a clinic picked in the lists above (or linked from a call's label). */}
       {f.competitor && (
       <>
       <div className="flex flex-wrap gap-2" role="group" aria-label="Type of mention">
@@ -198,12 +171,15 @@ async function Competitors({ searchParams }: { searchParams: PageProps<"/keyword
       </div>
 
       <section id="mentions" className="scroll-mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <header className="border-b border-slate-100 px-5 py-3">
+        <header className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-3">
           <h2 className="text-sm font-semibold text-slate-900">
             {mentions.total.toLocaleString("en-GB")} mention{mentions.total === 1 ? "" : "s"}
             {selected && <span className="font-normal text-slate-600"> of {selected.name}</span>}
             {f.kind && <span className="font-normal text-slate-600"> · {COMPETITOR_KINDS[f.kind]}</span>}
           </h2>
+          <Link href={href({ competitor: undefined, kind: undefined, page: undefined })} className="text-sm font-semibold text-brand-700 hover:text-brand-800">
+            Close
+          </Link>
         </header>
         {mentions.rows.length === 0 ? (
           <p className="p-8 text-center text-sm text-slate-500">No mentions here.</p>

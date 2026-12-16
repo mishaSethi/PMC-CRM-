@@ -65,7 +65,7 @@ export async function scanCallCompetitorsAction(callId: string): Promise<FormSta
 export async function moveCompetitorAction(competitorId: string, to: "competitor" | "other"): Promise<FormState & { moveId?: string }> {
   const user = await getCurrentUser();
   if (!user || !can(user, "keywords.manage")) return { error: "You do not have permission to move clinics." };
-  if ((to !== "competitor" && to !== "other") || typeof competitorId !== "string" || !/^[0-9a-f-]{36}$/i.test(competitorId)) return { error: "Unknown clinic." };
+  if ((to !== "competitor" && to !== "other") || typeof competitorId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(competitorId)) return { error: "Unknown clinic." };
 
   const db = getDb();
   const [clinic] = await db.select({ id: competitors.id, name: competitors.name, kindOverride: competitors.kindOverride }).from(competitors).where(eq(competitors.id, competitorId));

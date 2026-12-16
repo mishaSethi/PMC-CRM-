@@ -21,8 +21,6 @@ import {
   periodLabel,
   periodParams,
   periodRange,
-  COACH_FILTERS,
-  type CoachFilter,
   semblePatientMatches,
   semblePatientsForCalls,
   TILES,
@@ -368,19 +366,6 @@ export async function CallsView({ user, scope, filters: requested, timeZone, bas
               {staffList.map((p) => (
                 <option key={p.ref} value={p.ref}>
                   {p.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {showBooking && canCoach && (
-          <label>
-            <span className="block text-xs font-medium text-slate-600">Coaching</span>
-            <select name="coach" defaultValue={filters.coach ?? ""} className={clsx(inputClass, "mt-1")}>
-              <option value="">All calls</option>
-              {(Object.keys(COACH_FILTERS) as CoachFilter[]).map((k) => (
-                <option key={k} value={k}>
-                  {COACH_FILTERS[k]}
                 </option>
               ))}
             </select>
@@ -836,21 +821,24 @@ function MissedHandledBy({ thread, line, href }: { thread: CallbackThread | unde
 const HOVER_ATTEMPTS = 10;
 
 /**
- * Missed Calls: the caller's number (a link to its call history) and, when the
- * number missed more than once in the period, "N Times Missed" with the time of
- * each attempt on hover.
+ * Missed Calls: the caller's number, which opens the patient profile like every
+ * number in the CRM (the phone icon next to it rings the number back), a link to
+ * the number's call history and, when it missed more than once in the period,
+ * "N Times Missed" with the time of each attempt on hover.
  */
 function MissedCaller({ c, group, href, timeZone }: { c: CallRow; group: MissedGroup; href: string; timeZone: string }) {
   const shown = group.attempts.slice(0, HOVER_ATTEMPTS);
   return (
     <div className="min-w-0">
-      <div className="flex items-start gap-1.5">
-        <Link href={href} scroll={false} title="Show every call with this number" className="block min-w-0 rounded-md hover:opacity-80">
-          <span className="block font-medium tabular-nums text-brand-700 hover:underline">{phone(c.fromNumber)}</span>
-          {c.fromName && c.fromName !== c.fromNumber && <span className="block truncate text-xs text-slate-500">{c.fromName}</span>}
+      <p className="whitespace-nowrap font-medium" title={c.fromNumber ?? undefined}>
+        <PhoneNumber number={c.fromNumber} label={phone(c.fromNumber)} className="font-medium" />
+      </p>
+      {c.fromName && c.fromName !== c.fromNumber && <p className="truncate text-xs text-slate-500">{c.fromName}</p>}
+      {group.count <= 1 && (
+        <Link href={href} scroll={false} className="mt-0.5 inline-block text-xs font-medium text-slate-500 hover:text-brand-700 hover:underline" title="Show every call with this number">
+          Call history
         </Link>
-        <PhoneNumber number={c.fromNumber} iconOnly />
-      </div>
+      )}
       {group.count > 1 && (
         <HoverCard
           content={

@@ -67,7 +67,7 @@ async function GrokSection({ searchParams }: { searchParams: PageProps<"/setting
   const settings = await getSettings();
   const tz = settings["general.timezone"];
   const sp = await searchParams;
-  const page = Math.max(1, Number.parseInt(String(sp.page ?? "1"), 10) || 1);
+  const page = Math.min(100_000, Math.max(1, Number.parseInt(String(sp.page ?? "1"), 10) || 1));
   const [d, log] = await Promise.all([getAnalysisDashboard(tz), listAnalysisLog(page)]);
   const { state, config, counts, totals } = d;
   const at = (v: Date | null) => formatDateTime(v, tz);

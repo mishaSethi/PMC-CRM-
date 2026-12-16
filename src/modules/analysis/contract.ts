@@ -263,7 +263,7 @@ export function cleanEmail(v: string | null | undefined): string | null {
 export function callBookingStatus(r: { bookingStatus?: string | null; bookingOutcome?: string | null; intent?: string | null } | null, confirmedInSemble: boolean): BookingStatusKey | null {
   if (confirmedInSemble) return "booked";
   if (!r) return null;
-  if (r.bookingStatus && r.bookingStatus in BOOKING_STATUS) return r.bookingStatus as BookingStatusKey;
+  if (r.bookingStatus && Object.hasOwn(BOOKING_STATUS, r.bookingStatus)) return r.bookingStatus as BookingStatusKey;
   switch (r.bookingOutcome) {
     case "booked":
       return "booked";
@@ -283,7 +283,7 @@ export function callBookingStatus(r: { bookingStatus?: string | null; bookingOut
 export function parseAnswer(raw: unknown, call: { staffName?: string | null; startedAt?: Date } = {}): CallAnalysisResult {
   const a = answerSchema.parse(raw);
   const clamp = (n: number, max: number) => Math.max(0, Math.min(max, Math.round(n)));
-  const bookingStatus = a.booking_status in BOOKING_STATUS ? a.booking_status : (callBookingStatus({ bookingOutcome: a.booking_outcome, intent: a.intent }, false) ?? "not_booked");
+  const bookingStatus = Object.hasOwn(BOOKING_STATUS, a.booking_status) ? a.booking_status : (callBookingStatus({ bookingOutcome: a.booking_outcome, intent: a.intent }, false) ?? "not_booked");
   return {
     summary: a.summary,
     callerType: a.caller_type,
@@ -293,7 +293,7 @@ export function parseAnswer(raw: unknown, call: { staffName?: string | null; sta
     // Keep the two booking answers consistent: a confirmed booking is "booked" in both.
     bookingOutcome: bookingStatus === "booked" ? "booked" : a.booking_outcome === "booked" ? (bookingStatus === "pending" ? "provisional" : "not_booked") : a.booking_outcome,
     bookingStatus,
-    notBookedReasons: a.not_booked_reasons.filter((r) => r.category in NOT_BOOKED_REASONS),
+    notBookedReasons: a.not_booked_reasons.filter((r) => Object.hasOwn(NOT_BOOKED_REASONS, r.category)),
     opportunity: { score: clamp(a.opportunity.score, 100), level: a.opportunity.level, summary: a.opportunity.summary, recommendedAction: a.opportunity.recommended_action },
     followUp: { needed: a.follow_up.needed, promisedByStaff: a.follow_up.promised_by_staff, due: a.follow_up.due, note: a.follow_up.note },
     sentiment: a.sentiment,
@@ -334,5 +334,5 @@ export const OPPORTUNITY_MIN_SCORE = OPPORTUNITY_LEVELS.low.min;
 export const OPPORTUNITY_MAX_SCORE = OPPORTUNITY_LEVELS.priority.max;
 
 export function parseOpportunityLevel(v: string | undefined): OpportunityLevel | undefined {
-  return v && v in OPPORTUNITY_LEVELS ? (v as OpportunityLevel) : undefined;
+  return v && Object.hasOwn(OPPORTUNITY_LEVELS, v) ? (v as OpportunityLevel) : undefined;
 }

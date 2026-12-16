@@ -12,8 +12,16 @@ in `src/lib/env.ts` and refuses to start with a clear message if one is invalid.
 | `DB_HOST_PORT` | no | `5432` | docker compose | Host port the database is published on (127.0.0.1 only) |
 | `DATABASE_URL` | yes | – | app, migrations, seed | `postgres://user:password@host:port/db`. On the host use `localhost`; compose builds its own URL with host `db` for containers |
 | `DATABASE_POOL_MAX` | no | `10` | app | Maximum database connections per process |
+| `DATABASE_CA_CERT` | managed database | – | app, workers, migrations | CA certificate (PEM) of a managed database. When set, the connection uses TLS and verifies the server against it. On DigitalOcean App Platform use `${db.CA_CERT}` |
+| `CLIENT_IP_HEADER` | no | – | app | Header holding the real visitor IP, set by the hosting edge (DigitalOcean App Platform: `do-connecting-ip`). Leave empty otherwise: visitors could forge it |
 | `APP_URL` | no | `http://localhost:3000` | app | Address people use to open the CRM. `https://` makes the login cookie Secure (HTTPS only) – required in any shared environment |
 | `SETUP_TOKEN` | outside localhost | – | app | One-time code asked for on `/setup` when the first Super Admin is created (16+ characters). Setup refuses to run on a non-localhost `APP_URL` without it |
+| `SMTP_HOST` | for "Forgot password?" | – | app | SMTP server for password reset emails (e.g. `smtp.office365.com`). Empty = email off; "Forgot password?" then says to ask an administrator |
+| `SMTP_PORT` | no | `587` | app | SMTP port (587 = STARTTLS, 465 = TLS) |
+| `SMTP_SECURE` | no | `false` | app | `true` = TLS from the start (port 465). `false` = STARTTLS, which is then required (mail is never sent unencrypted) |
+| `SMTP_USER` / `SMTP_PASSWORD` | usually | – | app | SMTP sign-in |
+| `MAIL_FROM` | for "Forgot password?" | – | app | Sender, e.g. `PMC CRM <crm@your-clinic-domain>` |
+| `SMTP_ALLOW_INSECURE` | no | `false` | app | Test only: send without encryption to a local mail catcher. Never in production |
 | `XELION_ENABLED` | no | `false` | integrations | Kill-switch for Xelion |
 | `SEMBLE_ENABLED` | no | `false` | integrations | Kill-switch for Semble (read-only) |
 | `TRANSCRIPTION_ENABLED` | no | `false` | integrations | Kill-switch for the speech-to-text provider |

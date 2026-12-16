@@ -29,7 +29,7 @@ export function rangeFromParams(sp: SP): RangeValue | null {
   if (from && to && from > to) [from, to] = [to, from];
   if (from || to) return { period: "custom", from, to };
   const p = one(sp, "period");
-  return p && p in RANGE_PRESETS ? { period: p as RangePreset } : null;
+  return p && Object.hasOwn(RANGE_PRESETS, p) ? { period: p as RangePreset } : null;
 }
 
 /** Cookie form: "7d" / "all" / "2026-11-01..2026-11-30" ("..2026-11-30" and "2026-11-01.." for open ends). */
@@ -39,7 +39,7 @@ export function encodeRange(r: RangeValue): string {
 
 export function decodeRange(v: string | undefined | null): RangeValue | null {
   if (!v) return null;
-  if (v in RANGE_PRESETS) return { period: v as RangePreset };
+  if (Object.hasOwn(RANGE_PRESETS, v)) return { period: v as RangePreset };
   const m = /^(\d{4}-\d{2}-\d{2})?\.\.(\d{4}-\d{2}-\d{2})?$/.exec(v);
   if (!m) return null;
   return rangeFromParams({ from: m[1], to: m[2] });

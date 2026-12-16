@@ -43,3 +43,22 @@ E2E_ADMIN_EMAIL=... E2E_ADMIN_PASSWORD=... E2E_BROWSER_CHANNEL=msedge npx playwr
 # 5. Remove the copy (it holds patient data)
 docker exec pmc-crm-database dropdb -U pmc_crm pmc_crm_e2e
 ```
+
+## Forgot password and reset by email (`password-reset.spec.ts`)
+
+These tests **change the passwords** of the accounts they use and read the
+reset emails from a local test mail catcher (Mailpit), so use an empty
+throwaway database with two test accounts:
+
+```sh
+# 1. Empty database: createdb, then db:migrate and db:seed as in the first section, and add two active accounts
+# 2. Mail catcher on the compose network (web UI and API on 127.0.0.1:8025)
+docker run -d --name pmc-crm-e2e-mail --network pmc-crm_default -p 127.0.0.1:8025:8025 axllent/mailpit
+# 3. Start the app on port 3100 with mail going to it (test only: no TLS to the catcher)
+#    SMTP_HOST=pmc-crm-e2e-mail SMTP_PORT=1025 SMTP_ALLOW_INSECURE=true MAIL_FROM="PMC CRM <crm@example.test>"
+# 4. Run
+E2E_RESET_EMAIL=... E2E_RESET_PASSWORD=... E2E_LIMIT_EMAIL=... E2E_MAILPIT_URL=http://127.0.0.1:8025 \
+  E2E_BROWSER_CHANNEL=msedge npx playwright test tests/e2e/password-reset.spec.ts
+# 5. Clean up
+docker rm -f pmc-crm-e2e-mail && docker exec pmc-crm-database dropdb -U pmc_crm pmc_crm_e2e
+```
