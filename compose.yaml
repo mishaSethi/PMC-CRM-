@@ -89,6 +89,7 @@ services:
       DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-10}
       APP_URL: ${APP_URL:-http://localhost:3000}
       SETUP_TOKEN: ${SETUP_TOKEN:-}
+      PMC_CRM_API_TOKEN: ${PMC_CRM_API_TOKEN:-}
       <<: *xelion-env
       SEMBLE_ENABLED: ${SEMBLE_ENABLED:-false}
       SEMBLE_API_URL: ${SEMBLE_API_URL:-https://open.semble.io/graphql}

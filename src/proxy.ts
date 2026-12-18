@@ -7,7 +7,9 @@ import { SESSION_COOKIE } from "@/lib/auth/tokens";
  * Action and Route Handler checks the session against the database itself.
  */
 
-const PUBLIC_PATHS = ["/login", "/setup", "/forgot-password", "/reset-password", "/api/health"];
+// /api/analytics needs no session cookie: each of its routes checks the API's Bearer
+// token itself (src/modules/analytics-api/http.ts) and answers 401 without it.
+const PUBLIC_PATHS = ["/login", "/setup", "/forgot-password", "/reset-password", "/api/health", "/api/analytics"];
 
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;

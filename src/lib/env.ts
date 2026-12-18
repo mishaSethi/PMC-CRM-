@@ -55,6 +55,10 @@ const envSchema = z.object({
     .transform((v) => (v ? v : undefined))
     .refine((v) => v === undefined || v.length >= 16, "SETUP_TOKEN must be at least 16 characters"),
 
+  // Shared Bearer token for the read-only analytics API (/api/analytics/*), used by
+  // other software such as the client's reporting tool. Not set = the API is off (503).
+  PMC_CRM_API_TOKEN: optionalSecret.refine((v) => v === undefined || v.length >= 32, "PMC_CRM_API_TOKEN must be at least 32 characters"),
+
   // Integration kill-switches. All OFF by default. A processor also needs an
   // "approved" record in external_processors before any data is sent to it.
   XELION_ENABLED: flag,
