@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bucketOf, CLINICS, fillDaily, fillHourly, parseKeywordKind, parseQuery, REASON_BUCKETS, type ApiQuery } from "@/modules/analytics-api/contract";
+import { ATTRIBUTION_MISSING, bucketOf, CLINICS, fillAttribution, fillDaily, fillHourly, parseKeywordKind, parseQuery, REASON_BUCKETS, type ApiQuery } from "@/modules/analytics-api/contract";
 import { NOT_BOOKED_REASONS } from "@/modules/analysis/contract";
 
 const p = (s: string) => new URLSearchParams(s);
@@ -55,6 +55,13 @@ describe("analytics API rows", () => {
     const rows = fillHourly(q, []);
     expect(rows).toHaveLength(2 * 168);
     expect(rows[0]).toMatchObject({ clinic: "All", dayOfWeek: 0, dayName: "Sun", hour: 0, incoming: 0 });
+  });
+
+  it("fills attribution rows with source unknown and no invoiced revenue", () => {
+    const rows = fillAttribution(q, []);
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toMatchObject({ day: "2026-12-18", clinic: "All", leadSource: "unknown", bookedListPriceGbp: 0, invoicedRevenueGbp: null });
+    expect(ATTRIBUTION_MISSING.map((m) => m.field)).toEqual(["leadSource", "invoicedRevenueGbp"]);
   });
 
   it("puts every not-booked reason in a bucket", () => {

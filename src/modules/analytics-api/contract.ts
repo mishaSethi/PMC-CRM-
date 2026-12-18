@@ -130,6 +130,72 @@ export function parseKeywordKind(params: URLSearchParams): { ok: true; kind: Key
   return kinds.includes(v.trim()) ? { ok: true, kind: v.trim() as KeywordKind } : { ok: false, message: `Invalid parameter: kind must be one of ${kinds.join(", ")}` };
 }
 
+/* ------------------------------------------------------------ attribution */
+
+/** Lead sources the API will report once call tracking exists. Today every call is "unknown". */
+export const LEAD_SOURCES = ["google_ads", "organic", "direct", "referral", "unknown"] as const;
+export type LeadSource = (typeof LEAD_SOURCES)[number];
+
+export type AttributionRow = {
+  day: string;
+  clinic: string;
+  leadSource: LeadSource;
+  incoming: number;
+  answered: number;
+  missed: number;
+  voicemail: number;
+  /** Incoming calls followed by a confirmed Semble booking for the caller within 7 days. */
+  booked: number;
+  /** Distinct bookings first linked to a call in this row (a booking counts once, on its first call). */
+  bookings: number;
+  /** Bookings Semble marks as billed. */
+  billedBookings: number;
+  /** Sum of the Semble list price of those bookings (what the appointment costs, not what was paid). */
+  bookedListPriceGbp: number;
+  /** Not available: the CRM has no invoice or payment data. */
+  invoicedRevenueGbp: null;
+};
+
+/** What is missing before attribution is complete (returned in meta so callers can see it). */
+export const ATTRIBUTION_MISSING = [
+  {
+    field: "leadSource",
+    requirement:
+      "Call source tracking: tracking phone numbers per channel (Google Ads, website, Google Business Profile) or Google Ads call extensions with dynamic number insertion, ringing through Xelion so each call's dialled number identifies its channel, plus a table mapping each tracking number to a source.",
+  },
+  {
+    field: "invoicedRevenueGbp",
+    requirement: "Invoice or payment data from Semble (read-only), if Semble's API provides it, with the clinic's approval to import financial data.",
+  },
+] as const;
+
+/** One row per day × clinic (lead source "unknown"), newest day first, zeros where nothing happened. */
+export function fillAttribution(q: ApiQuery, found: AttributionRow[]): AttributionRow[] {
+  const byKey = new Map(found.map((r) => [`${r.day}|${r.clinic}`, r]));
+  const clinics = clinicsFor(q);
+  return eachDay(q.from, q.to)
+    .reverse()
+    .flatMap((day) =>
+      clinics.map(
+        (clinic) =>
+          byKey.get(`${day}|${clinic}`) ?? {
+            day,
+            clinic,
+            leadSource: "unknown" as const,
+            incoming: 0,
+            answered: 0,
+            missed: 0,
+            voicemail: 0,
+            booked: 0,
+            bookings: 0,
+            billedBookings: 0,
+            bookedListPriceGbp: 0,
+            invoicedRevenueGbp: null,
+          },
+      ),
+    );
+}
+
 /* ---------------------------------------------------------- opportunities */
 
 export type ReasonBucket = "ops" | "unoffered" | "price_location" | "other";

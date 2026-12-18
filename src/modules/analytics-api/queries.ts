@@ -12,9 +12,11 @@ import {
   CLINICS,
   clinicsFor,
   DAY_NAMES,
+  fillAttribution,
   fillDaily,
   fillHourly,
   type ApiQuery,
+  type AttributionRow,
   type DailyRow,
   type HourlyRow,
   type KeywordKind,
@@ -210,6 +212,61 @@ export async function keywordCounts(q: ApiQuery, kind: KeywordKind | null): Prom
 
   const cov = coverage.rows[0] as Record<string, unknown>;
   return { rows, callsChecked: n(cov.checked), callsWaiting: n(cov.waiting) };
+}
+
+/* ------------------------------------------------------------ attribution */
+
+/**
+ * Incoming calls, bookings and Semble list price per UK day and clinic line. The
+ * booking link is call_booking_matches (as on Semble → Booking check). A booking
+ * matched to several calls counts once, on its first call, so prices are never
+ * added twice. Lead source is "unknown" for every call: the CRM stores none yet.
+ */
+export async function attribution(q: ApiQuery): Promise<AttributionRow[]> {
+  const { start, end } = bounds(q);
+  const { rows } = await getDb().execute(sql`
+    with matched as (
+      select m.call_id, b.appointment_price as price, coalesce(b.billed, false) as billed,
+        row_number() over (partition by m.booking_semble_id order by c.started_at, c.id) = 1 as first_call
+      from call_booking_matches m
+      join calls c on c.id = m.call_id and c.direction = 'inbound'
+      left join semble_bookings b on b.semble_id = m.booking_semble_id
+    ), x as (
+      select (c.started_at at time zone ${TZ})::date as day,
+        ${clinicOf(sql`c.phone_line_name`)} as clinic,
+        c.outcome, (f.call_id is not null) as booked, coalesce(f.first_call, false) as first_call, f.price, f.billed
+      from calls c
+      left join matched f on f.call_id = c.id
+      where c.direction = 'inbound' and c.started_at >= ${start} and c.started_at < ${end}
+    )
+    select to_char(day, 'YYYY-MM-DD') as day, ${clinicLabel} as clinic,
+      count(*)::int as incoming,
+      count(*) filter (where outcome = 'answered')::int as answered,
+      count(*) filter (where outcome = 'missed')::int as missed,
+      count(*) filter (where outcome = 'voicemail')::int as voicemail,
+      count(*) filter (where booked)::int as booked,
+      count(*) filter (where first_call)::int as bookings,
+      count(*) filter (where first_call and billed)::int as billed_bookings,
+      coalesce(sum(price) filter (where first_call), 0)::float8 as list_price
+    from x
+    group by grouping sets ((day, clinic), (day))
+    having grouping(clinic) = 1 or clinic is not null
+  `);
+  const found = (rows as Record<string, unknown>[]).map((r) => ({
+    day: String(r.day),
+    clinic: String(r.clinic),
+    leadSource: "unknown" as const,
+    incoming: n(r.incoming),
+    answered: n(r.answered),
+    missed: n(r.missed),
+    voicemail: n(r.voicemail),
+    booked: n(r.booked),
+    bookings: n(r.bookings),
+    billedBookings: n(r.billed_bookings),
+    bookedListPriceGbp: Math.round(n(r.list_price) * 100) / 100,
+    invoicedRevenueGbp: null,
+  }));
+  return fillAttribution(q, found);
 }
 
 /* ---------------------------------------------------------- opportunities */
