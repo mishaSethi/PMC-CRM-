@@ -12,6 +12,9 @@ import { MIN_SECONDS } from "@/modules/transcripts/transcribe";
 import { AutoRefresh } from "../semble/auto-refresh";
 import { duration, relative } from "../semble/sync-log";
 import { AssemblyAIActions } from "./assemblyai-actions";
+import { LogDayPicker } from "@/components/settings/log-day-picker";
+import { LOG_DAY_PARAM, parseLogDay } from "@/lib/log-day";
+import { todayIn } from "@/lib/dates";
 
 export const metadata: Metadata = { title: "AssemblyAI transcription" };
 
@@ -71,7 +74,11 @@ async function AssemblyAISection({ searchParams }: { searchParams: PageProps<"/s
   const tz = settings["general.timezone"];
   const sp = await searchParams;
   const page = Math.min(100_000, Math.max(1, Number.parseInt(String(sp.page ?? "1"), 10) || 1));
-  const [d, log] = await Promise.all([getTranscriptionDashboard(tz), listTranscriptionLog(page)]);
+  // The log shows one day at a time (clinic time), today unless another day is picked.
+  const today = todayIn(tz);
+  const logDay = parseLogDay(sp[LOG_DAY_PARAM], today);
+  const logHref = (p: number) => `/settings/assemblyai?${new URLSearchParams({ ...(logDay !== today ? { [LOG_DAY_PARAM]: logDay } : {}), ...(p > 1 ? { page: String(p) } : {}) })}#log`;
+  const [d, log] = await Promise.all([getTranscriptionDashboard(tz), listTranscriptionLog(page, logDay, tz)]);
   const { state, config, counts, totals } = d;
   const at = (v: Date | null) => formatDateTime(v, tz);
   const progress = counts.eligible ? Math.round((counts.transcribed / Math.max(1, counts.transcribed + counts.waiting)) * 100) : 0;
@@ -206,9 +213,12 @@ async function AssemblyAISection({ searchParams }: { searchParams: PageProps<"/s
         </p>
       </SettingsPanel>
 
-      <SettingsPanel title="Log" description="What the transcription worker and the Transcribe button did. Kept for a year.">
+      <SettingsPanel title="Log" description="What the transcription worker and the Transcribe button did, one day at a time. Times are clinic time. Kept for a year.">
+        <div id="log" className="mb-3 scroll-mt-6">
+          <LogDayPicker day={logDay} today={today} path="/settings/assemblyai" anchor="log" />
+        </div>
         {log.rows.length === 0 ? (
-          <p className="text-sm text-slate-500">Nothing yet.</p>
+          <p className="text-sm text-slate-500">{logDay === today ? "Nothing recorded yet today." : "Nothing recorded on this day."}</p>
         ) : (
           <ul className="divide-y divide-slate-100">
             {log.rows.map((r) => (
@@ -227,7 +237,7 @@ async function AssemblyAISection({ searchParams }: { searchParams: PageProps<"/s
         {(page > 1 || log.hasMore) && (
           <div className="mt-3 flex justify-between text-sm">
             {page > 1 ? (
-              <Link href={`/settings/assemblyai?page=${page - 1}`} className="font-semibold text-brand-700 hover:text-brand-800">
+              <Link href={logHref(page - 1)} className="font-semibold text-brand-700 hover:text-brand-800">
                 ← Newer
               </Link>
             ) : (
@@ -237,7 +247,7 @@ async function AssemblyAISection({ searchParams }: { searchParams: PageProps<"/s
               Page {page} · {TRANSCRIPTION_LOG_PAGE_SIZE} per page
             </span>
             {log.hasMore ? (
-              <Link href={`/settings/assemblyai?page=${page + 1}`} className="font-semibold text-brand-700 hover:text-brand-800">
+              <Link href={logHref(page + 1)} className="font-semibold text-brand-700 hover:text-brand-800">
                 Older →
               </Link>
             ) : (

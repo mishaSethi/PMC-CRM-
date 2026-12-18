@@ -78,6 +78,21 @@ async function main() {
         .onConflictDoNothing();
     }
 
+    // 2b. Built-in roles that were retired (e.g. Manager) are removed, but only
+    //     while nobody holds them, so no user is ever left without a role.
+    const retired = await tx
+      .select({ id: roles.id, key: roles.key, users: sql<number>`(select count(*) from user_roles ur where ur.role_id = ${roles.id})::int` })
+      .from(roles)
+      .where(and(eq(roles.isSystem, true), notInArray(roles.key, Object.keys(SYSTEM_ROLES))));
+    for (const r of retired) {
+      if (r.users > 0) {
+        console.warn(`Built-in role "${r.key}" is no longer defined but ${r.users} user(s) still have it: kept. Give them another role, then run the seed again.`);
+        continue;
+      }
+      await tx.delete(roles).where(eq(roles.id, r.id));
+      console.log(`Removed retired built-in role "${r.key}".`);
+    }
+
     // 3. Defaults that administrators may later change – never overwritten
     await tx
       .insert(appSettings)

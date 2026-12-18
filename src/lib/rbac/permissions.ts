@@ -70,7 +70,8 @@ export const PERMISSIONS = {
 export type PermissionKey = keyof typeof PERMISSIONS;
 export const ALL_PERMISSION_KEYS = Object.keys(PERMISSIONS) as PermissionKey[];
 
-export type SystemRoleKey = "super_admin" | "admin" | "manager" | "agent";
+/** The built-in roles. (There is no built-in Manager role; a custom role can give "team" scope if it is ever needed.) */
+export type SystemRoleKey = "super_admin" | "admin" | "agent";
 
 const SUPER_ADMIN_ONLY: PermissionKey[] = [
   "roles.manage",
@@ -96,31 +97,6 @@ export const SYSTEM_ROLES: Record<
     name: "Admin",
     description: "Administrative access to all modules and settings",
     permissions: ALL_PERMISSION_KEYS.filter((k) => !SUPER_ADMIN_ONLY.includes(k)),
-  },
-  manager: {
-    name: "Manager",
-    description: "Team leads, calls, opportunities, reports and quality reviews",
-    permissions: [
-      "dashboard.view",
-      "leads.read.team",
-      "leads.update.team",
-      "leads.assign",
-      "leads.confirm_conversion",
-      "calls.read.team",
-      "callbacks.read.team",
-      "callbacks.update.team",
-      "keywords.read",
-      "opportunities.read.team",
-      "opportunities.update.team",
-      "semble.read",
-      "semble.review_matches",
-      "tracking.read",
-      "reports.view.team",
-      "reports.export",
-      "quality.view.own",
-      "quality.review.team",
-      "users.read",
-    ],
   },
   agent: {
     name: "Agent / Caller",

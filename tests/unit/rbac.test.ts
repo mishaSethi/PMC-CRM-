@@ -39,11 +39,8 @@ describe("system roles", () => {
     expect(hasPermission(agent, "semble.read")).toBe(false);
   });
 
-  it("give managers team scope but no approvals", () => {
-    const manager = SYSTEM_ROLES.manager.permissions;
-    expect(resolveScope(manager, "leads.read")).toBe("team");
-    expect(hasPermission(manager, "processors.approve")).toBe(false);
-    expect(hasPermission(manager, "retention.approve")).toBe(false);
+  it("has no built-in Manager role", () => {
+    expect(Object.keys(SYSTEM_ROLES)).toEqual(["super_admin", "admin", "agent"]);
   });
 
   it("reserve approvals for super admins", () => {

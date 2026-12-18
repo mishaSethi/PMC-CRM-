@@ -178,7 +178,7 @@ async function XelionSection({ searchParams }: { searchParams: PageProps<"/setti
         </div>
       </SettingsPanel>
 
-      <XelionSyncLog dashboard={d} kind={parseLogKind(sp.log)} page={logPage} timeZone={tz} />
+      <XelionSyncLog dashboard={d} kind={parseLogKind(sp.log)} page={logPage} timeZone={tz} dayParam={sp.logDay} />
 
       <SettingsPanel title="Actions">
         <XelionActions

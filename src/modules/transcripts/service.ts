@@ -1,4 +1,5 @@
 import "server-only";
+import { onLogDay } from "@/lib/log-day";
 
 import { desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
@@ -81,10 +82,12 @@ export type TranscriptionDashboard = Awaited<ReturnType<typeof getTranscriptionD
 
 export const TRANSCRIPTION_LOG_PAGE_SIZE = 25;
 
-export async function listTranscriptionLog(page: number) {
+/** One page of the log for one day (clinic time). */
+export async function listTranscriptionLog(page: number, day: string, timeZone: string) {
   const rows = await getDb()
     .select()
     .from(transcriptionLog)
+    .where(onLogDay(transcriptionLog.startedAt, day, timeZone))
     .orderBy(desc(transcriptionLog.startedAt), desc(transcriptionLog.id))
     .limit(TRANSCRIPTION_LOG_PAGE_SIZE + 1)
     .offset((page - 1) * TRANSCRIPTION_LOG_PAGE_SIZE);

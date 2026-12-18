@@ -83,8 +83,7 @@ describe("holdsAll", () => {
     expect(missingPermissions(admin, SYSTEM_ROLES.super_admin.permissions)).toContain("roles.manage");
   });
 
-  it("lets an Admin give the Manager and Agent roles", () => {
-    expect(holdsAll(admin, SYSTEM_ROLES.manager.permissions)).toBe(true);
+  it("lets an Admin give the Agent role", () => {
     expect(holdsAll(admin, SYSTEM_ROLES.agent.permissions)).toBe(true);
   });
 });

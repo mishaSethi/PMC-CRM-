@@ -7,6 +7,10 @@ import { buttonClass } from "@/components/ui/styles";
 import { buildItems, dayHeading, dayKey, friendlyError, hm, type IconKey, type Item, num, plural, type Tone } from "@/modules/xelion/log-text";
 import { listSyncLog, LOG_KINDS, LOG_PAGE_SIZE, type LogKindFilter, type XelionDashboard } from "@/modules/xelion/service";
 import { Countdown } from "./countdown";
+import { LogDayPicker } from "@/components/settings/log-day-picker";
+import { LOG_DAY_PARAM, parseLogDay } from "@/lib/log-day";
+import { todayIn } from "@/lib/dates";
+import { io } from "next/cache";
 
 /** The Xelion sync log screen. The wording comes from @/modules/xelion/log-text. */
 
@@ -29,11 +33,16 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-export async function XelionSyncLog({ dashboard, kind, page, timeZone: tz }: { dashboard: XelionDashboard; kind: LogKindFilter; page: number; timeZone: string }) {
+export async function XelionSyncLog({ dashboard, kind, page, timeZone: tz, dayParam }: { dashboard: XelionDashboard; kind: LogKindFilter; page: number; timeZone: string; dayParam?: string | string[] }) {
+  await io(); // "today" depends on the current time
   const { state, config, workerAlive } = dashboard;
-  const { rows, total, last24h, lastPoll } = await listSyncLog({ kind, page, todayIn: tz });
+  // One day at a time (clinic time), today unless another day is picked.
+  const today = todayIn(tz);
+  const day = parseLogDay(dayParam, today);
+  const { rows, total, last24h, lastPoll } = await listSyncLog({ kind, page, day, timeZone: tz });
   const pages = Math.max(1, Math.ceil(total / LOG_PAGE_SIZE));
-  const href = (k: LogKindFilter, p = 1) => `/settings/xelion?${new URLSearchParams({ ...(k !== "all" ? { log: k } : {}), ...(p > 1 ? { logPage: String(p) } : {}) })}#sync-log`;
+  const dayQuery: Record<string, string> = day !== today ? { [LOG_DAY_PARAM]: day } : {};
+  const href = (k: LogKindFilter, p = 1) => `/settings/xelion?${new URLSearchParams({ ...dayQuery, ...(k !== "all" ? { log: k } : {}), ...(p > 1 ? { logPage: String(p) } : {}) })}#sync-log`;
   const every = config.pollSeconds % 60 === 0 ? (config.pollSeconds === 60 ? "minute" : `${config.pollSeconds / 60} minutes`) : `${config.pollSeconds} seconds`;
 
   // One headline anyone can read.
@@ -54,7 +63,7 @@ export async function XelionSyncLog({ dashboard, kind, page, timeZone: tz }: { d
   }
 
   return (
-    <SettingsPanel title="Sync log" description={`What the Xelion sync has been doing today, newest first. It starts fresh every day at midnight. Times are UK clinic time (${tz}). The page updates itself every 15 seconds.`}>
+    <SettingsPanel title="Sync log" description={`What the Xelion sync did, one day at a time, newest first. Pick a date to see an earlier day. Times are UK clinic time (${tz}). The page updates itself every 15 seconds.`}>
       <div id="sync-log" className="scroll-mt-6 space-y-6">
         <p
           className={clsx(
@@ -105,6 +114,8 @@ export async function XelionSyncLog({ dashboard, kind, page, timeZone: tz }: { d
           </Fact>
         </div>
 
+        <LogDayPicker day={day} today={today} path="/settings/xelion" params={kind !== "all" ? { log: kind } : {}} anchor="sync-log" />
+
         <nav className="flex flex-wrap gap-2" aria-label="Show">
           {(Object.keys(LOG_KINDS) as LogKindFilter[]).map((k) => (
             <Link
@@ -123,7 +134,7 @@ export async function XelionSyncLog({ dashboard, kind, page, timeZone: tz }: { d
 
         {days.length === 0 ? (
           <p className="py-8 text-center text-sm text-slate-500">
-            {kind === "problems" ? "No problems recorded today." : "Nothing recorded yet today. Entries appear as soon as the sync service runs."}
+            {day !== today ? (kind === "problems" ? "No problems recorded on this day." : "Nothing recorded on this day.") : kind === "problems" ? "No problems recorded today." : "Nothing recorded yet today. Entries appear as soon as the sync service runs."}
           </p>
         ) : (
           days.map((day) => (

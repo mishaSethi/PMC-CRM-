@@ -179,7 +179,7 @@ async function readRoles(where?: SQL): Promise<RoleRow[]> {
   }));
 }
 
-/** Built-in roles first (in the order they were created: Super Admin, Admin, Manager, Agent), then custom roles. */
+/** Built-in roles first (in the order they were created: Super Admin, Admin, Agent), then custom roles. */
 export function listRoles(): Promise<RoleRow[]> {
   return readRoles();
 }

@@ -1,4 +1,5 @@
 import "server-only";
+import { onLogDay } from "@/lib/log-day";
 
 import { and, asc, count, desc, eq, exists, gte, ilike, inArray, isNotNull, lt, max, notExists, or, sql, type SQL } from "drizzle-orm";
 import { cacheLife } from "next/cache";
@@ -529,11 +530,8 @@ function logWhere(kind: LogKindFilter): SQL | undefined {
   }
 }
 
-export async function listSyncLog(f: { kind: LogKindFilter; page: number; /** Only entries since midnight today in this time zone. */ todayIn?: string }) {
-  const where = and(
-    logWhere(f.kind),
-    f.todayIn ? sql`${sembleSyncLog.startedAt} >= (date_trunc('day', now() at time zone ${f.todayIn}) at time zone ${f.todayIn})` : undefined,
-  );
+export async function listSyncLog(f: { kind: LogKindFilter; page: number; /** Only entries on this day (YYYY-MM-DD) in this time zone. */ day: string; timeZone: string }) {
+  const where = and(logWhere(f.kind), onLogDay(sembleSyncLog.startedAt, f.day, f.timeZone));
   const db = getDb();
   const since24h = new Date(Date.now() - 86400_000);
   const n = (cond: SQL) => sql<number>`count(*) filter (where ${cond})`.mapWith(Number);

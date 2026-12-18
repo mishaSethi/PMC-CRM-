@@ -1,4 +1,5 @@
 import "server-only";
+import { onLogDay } from "@/lib/log-day";
 
 import { desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
@@ -62,10 +63,12 @@ export async function getAnalysisDashboard(timeZone: string) {
 
 export const ANALYSIS_LOG_PAGE_SIZE = 25;
 
-export async function listAnalysisLog(page: number) {
+/** One page of the log for one day (clinic time). */
+export async function listAnalysisLog(page: number, day: string, timeZone: string) {
   const rows = await getDb()
     .select()
     .from(analysisLog)
+    .where(onLogDay(analysisLog.startedAt, day, timeZone))
     .orderBy(desc(analysisLog.startedAt), desc(analysisLog.id))
     .limit(ANALYSIS_LOG_PAGE_SIZE + 1)
     .offset((page - 1) * ANALYSIS_LOG_PAGE_SIZE);

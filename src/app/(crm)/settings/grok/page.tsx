@@ -11,6 +11,9 @@ import { getSettings } from "@/modules/settings/service";
 import { AutoRefresh } from "../semble/auto-refresh";
 import { duration, relative } from "../semble/sync-log";
 import { GrokActions } from "./grok-actions";
+import { LogDayPicker } from "@/components/settings/log-day-picker";
+import { LOG_DAY_PARAM, parseLogDay } from "@/lib/log-day";
+import { todayIn } from "@/lib/dates";
 
 export const metadata: Metadata = { title: "Grok AI analysis" };
 
@@ -68,7 +71,11 @@ async function GrokSection({ searchParams }: { searchParams: PageProps<"/setting
   const tz = settings["general.timezone"];
   const sp = await searchParams;
   const page = Math.min(100_000, Math.max(1, Number.parseInt(String(sp.page ?? "1"), 10) || 1));
-  const [d, log] = await Promise.all([getAnalysisDashboard(tz), listAnalysisLog(page)]);
+  // The log shows one day at a time (clinic time), today unless another day is picked.
+  const today = todayIn(tz);
+  const logDay = parseLogDay(sp[LOG_DAY_PARAM], today);
+  const logHref = (p: number) => `/settings/grok?${new URLSearchParams({ ...(logDay !== today ? { [LOG_DAY_PARAM]: logDay } : {}), ...(p > 1 ? { page: String(p) } : {}) })}#log`;
+  const [d, log] = await Promise.all([getAnalysisDashboard(tz), listAnalysisLog(page, logDay, tz)]);
   const { state, config, counts, totals } = d;
   const at = (v: Date | null) => formatDateTime(v, tz);
   const ready = d.approved && config.enabled && config.keySet && !state.paused;
@@ -193,9 +200,12 @@ async function GrokSection({ searchParams }: { searchParams: PageProps<"/setting
         </p>
       </SettingsPanel>
 
-      <SettingsPanel title="Log" description="What the CRM worker (leads and AI analysis) and the Analyse button did. Kept for a year.">
+      <SettingsPanel title="Log" description="What the CRM worker (leads and AI analysis) and the Analyse button did, one day at a time. Times are clinic time. Kept for a year.">
+        <div id="log" className="mb-3 scroll-mt-6">
+          <LogDayPicker day={logDay} today={today} path="/settings/grok" anchor="log" />
+        </div>
         {log.rows.length === 0 ? (
-          <p className="text-sm text-slate-500">Nothing yet.</p>
+          <p className="text-sm text-slate-500">{logDay === today ? "Nothing recorded yet today." : "Nothing recorded on this day."}</p>
         ) : (
           <ul className="divide-y divide-slate-100">
             {log.rows.map((r) => (
@@ -214,7 +224,7 @@ async function GrokSection({ searchParams }: { searchParams: PageProps<"/setting
         {(page > 1 || log.hasMore) && (
           <div className="mt-3 flex justify-between text-sm">
             {page > 1 ? (
-              <Link href={`/settings/grok?page=${page - 1}`} className="font-semibold text-brand-700 hover:text-brand-800">
+              <Link href={logHref(page - 1)} className="font-semibold text-brand-700 hover:text-brand-800">
                 ← Newer
               </Link>
             ) : (
@@ -224,7 +234,7 @@ async function GrokSection({ searchParams }: { searchParams: PageProps<"/setting
               Page {page} · {ANALYSIS_LOG_PAGE_SIZE} per page
             </span>
             {log.hasMore ? (
-              <Link href={`/settings/grok?page=${page + 1}`} className="font-semibold text-brand-700 hover:text-brand-800">
+              <Link href={logHref(page + 1)} className="font-semibold text-brand-700 hover:text-brand-800">
                 Older →
               </Link>
             ) : (

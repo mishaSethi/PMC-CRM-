@@ -75,7 +75,7 @@ async function SembleSection({ searchParams }: { searchParams: PageProps<"/setti
       <AutoRefresh seconds={30} />
       <SyncStatus d={d} timeZone={tz} />
 
-      <SyncLog kind={logFilters.kind} page={logFilters.page} timeZone={tz} />
+      <SyncLog kind={logFilters.kind} page={logFilters.page} timeZone={tz} dayParam={sp.logDay} />
 
       <SettingsPanel
         title="Semble connection"

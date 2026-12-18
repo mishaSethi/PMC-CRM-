@@ -5,6 +5,9 @@ import Link from "next/link";
 import { SettingsPanel } from "@/components/settings/panel";
 import { buttonClass } from "@/components/ui/styles";
 import { listSyncLog, LOG_KINDS, LOG_PAGE_SIZE, type LogKindFilter, type SembleDashboard, type SyncLogRow } from "@/modules/semble/service";
+import { LogDayPicker } from "@/components/settings/log-day-picker";
+import { LOG_DAY_PARAM, parseLogDay } from "@/lib/log-day";
+import { todayIn } from "@/lib/dates";
 
 /*
  * The Semble sync status and log, written for everyone – not only for IT.
@@ -287,11 +290,15 @@ const FILTER_LABEL: Record<LogKindFilter, string> = {
   other: "Service & tests",
 };
 
-export async function SyncLog({ kind, page, timeZone }: { kind: LogKindFilter; page: number; timeZone: string }) {
+export async function SyncLog({ kind, page, timeZone, dayParam }: { kind: LogKindFilter; page: number; timeZone: string; dayParam?: string | string[] }) {
   await io(); // reads the current time ("5 minutes ago", today/yesterday)
-  const { rows, total, last24h } = await listSyncLog({ kind, page, todayIn: timeZone });
+  // One day at a time (clinic time), today unless another day is picked.
+  const today = todayIn(timeZone);
+  const day = parseLogDay(dayParam, today);
+  const { rows, total, last24h } = await listSyncLog({ kind, page, day, timeZone });
   const pages = Math.max(1, Math.ceil(total / LOG_PAGE_SIZE));
-  const href = (k: LogKindFilter, p = 1) => `/settings/semble?${new URLSearchParams({ ...(k !== "all" ? { log: k } : {}), ...(p > 1 ? { logPage: String(p) } : {}) })}#sync-log`;
+  const dayQuery: Record<string, string> = day !== today ? { [LOG_DAY_PARAM]: day } : {};
+  const href = (k: LogKindFilter, p = 1) => `/settings/semble?${new URLSearchParams({ ...dayQuery, ...(k !== "all" ? { log: k } : {}), ...(p > 1 ? { logPage: String(p) } : {}) })}#sync-log`;
 
   const items = toItems(rows);
   const days: { label: string; items: Item[] }[] = [];
@@ -302,7 +309,7 @@ export async function SyncLog({ kind, page, timeZone }: { kind: LogKindFilter; p
   }
 
   return (
-    <SettingsPanel title="Sync history" description="What the CRM did with Semble today, newest first. It starts fresh every day at midnight. Times are in the clinic's time zone.">
+    <SettingsPanel title="Sync history" description="What the CRM did with Semble, one day at a time, newest first. Pick a date to see an earlier day. Times are in the clinic's time zone.">
       <div id="sync-log" className="space-y-5">
         <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-700 ring-1 ring-inset ring-slate-200">
           <strong>In the last 24 hours:</strong> Semble was checked {plural(last24h.polls, "time")}, {plural(last24h.patients, "patient")} and {plural(last24h.bookings, "booking")}{" "}
@@ -316,6 +323,8 @@ export async function SyncLog({ kind, page, timeZone }: { kind: LogKindFilter; p
           )}
           .
         </p>
+
+        <LogDayPicker day={day} today={today} path="/settings/semble" params={kind !== "all" ? { log: kind } : {}} anchor="sync-log" />
 
         <div className="flex flex-wrap gap-2" aria-label="Show">
           {(Object.keys(LOG_KINDS) as LogKindFilter[]).map((k) => (
@@ -333,7 +342,7 @@ export async function SyncLog({ kind, page, timeZone }: { kind: LogKindFilter; p
         </div>
 
         {items.length === 0 ? (
-          <p className="py-8 text-center text-sm text-slate-500">Nothing recorded yet today.</p>
+          <p className="py-8 text-center text-sm text-slate-500">{day === today ? "Nothing recorded yet today." : "Nothing recorded on this day."}</p>
         ) : (
           days.map((day) => (
             <section key={day.label}>

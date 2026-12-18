@@ -40,7 +40,7 @@ async function Teams() {
         description={
           <>
             <p>Groups of staff. A team&apos;s managers see the calls, leads, callbacks and opportunities of its members.</p>
-            <p>That needs a role with the &ldquo;Team&rdquo; scope, such as Manager.</p>
+            <p>That needs a role with the &ldquo;Team&rdquo; scope (a custom role, set up in Roles).</p>
           </>
         }
       >

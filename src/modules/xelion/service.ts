@@ -1,4 +1,5 @@
 import "server-only";
+import { onLogDay } from "@/lib/log-day";
 
 import { and, count, desc, eq, isNotNull, max, min, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
@@ -98,10 +99,9 @@ export function parseLogKind(v: string | string[] | undefined): LogKindFilter {
  * "Sign-ins" includes session renewals. sincePrevious is the time since the
  * previous line of the same kind (e.g. minutes between two checks for new calls).
  */
-export async function listSyncLog({ kind, page, todayIn }: { kind: LogKindFilter; page: number; /** Only entries since midnight today in this time zone. */ todayIn?: string }) {
+export async function listSyncLog({ kind, page, day, timeZone }: { kind: LogKindFilter; page: number; /** Only entries on this day (YYYY-MM-DD) in this time zone. */ day: string; timeZone: string }) {
   const db = getDb();
-  const conds: SQL[] = [];
-  if (todayIn) conds.push(sql`${xelionSyncLog.startedAt} >= (date_trunc('day', now() at time zone ${todayIn}) at time zone ${todayIn})`);
+  const conds: SQL[] = [onLogDay(xelionSyncLog.startedAt, day, timeZone)];
   if (kind === "problems") conds.push(eq(xelionSyncLog.ok, false));
   else if (kind === "new_calls") conds.push(sql`${xelionSyncLog.kind} = 'poll' and ${xelionSyncLog.inserted} > 0`);
   else if (kind === "access") conds.push(sql`${xelionSyncLog.kind} in ('login', 'renew', 'connection_test')`);
