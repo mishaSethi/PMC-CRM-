@@ -26,6 +26,9 @@ const optionalSecret = z
   .optional()
   .transform((v) => (v ? v : undefined));
 
+/** https://, or plain http only to this computer (local tests). */
+const secureOrLocal = (v: string) => v.startsWith("https://") || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(v);
+
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   DATABASE_URL: z
@@ -78,6 +81,23 @@ const envSchema = z.object({
   XAI_API_KEY: optionalSecret,
   XAI_BASE_URL: z.url().default("https://us.api.x.ai/v1"),
   XAI_MODEL: z.string().min(1).default("grok-4.7"),
+
+  // https:// only, except http://localhost or 127.0.0.1 for a local test.
+  // Where the Grok jobs (analysis, coaching, services, competitors, booking check) are sent.
+  // "api" = the Grok API above (default). "grok-bot" = a Grok Bot routine with a Webhook
+  // trigger: the same instructions and fields are posted to the routine, and the Bot posts
+  // its answer back to GROK_BOT_CALLBACK_URL. Same processor approval ("ai:xai") either way.
+  AI_TRANSPORT: z.enum(["api", "grok-bot"]).default("api"),
+  // The routine's webhook address and key (grok.com → Bot → routine → Webhook trigger).
+  GROK_BOT_WEBHOOK_URL: optionalText.pipe(z.url().refine(secureOrLocal, "GROK_BOT_WEBHOOK_URL must start with https:// (or http://localhost for a local test)").optional()),
+  GROK_BOT_WEBHOOK_KEY: optionalSecret,
+  // Public address the Bot posts answers to. Default: APP_URL + /api/grok-bot/results.
+  // On a local computer this is a tunnel address (e.g. https://xxxx.trycloudflare.com/api/grok-bot/results).
+  GROK_BOT_CALLBACK_URL: optionalText.pipe(z.url().refine(secureOrLocal, "GROK_BOT_CALLBACK_URL must start with https:// (or http://localhost for a local test)").optional()),
+  // Secret the Bot sends back (saved in the Bot's Vault). Not set = the results address is off (503).
+  GROK_BOT_CALLBACK_SECRET: optionalSecret.refine((v) => v === undefined || v.length >= 32, "GROK_BOT_CALLBACK_SECRET must be at least 32 characters"),
+  // How long a job waits for the Bot's answer before counting the call as failed (it is retried later).
+  GROK_BOT_TIMEOUT_SECONDS: z.coerce.number().int().min(60).max(3600).default(600),
 
   // Xelion telephony (read-only). Base URL form: https://<host>/api/v1/<tenant>/
   XELION_BASE_URL: optionalText.pipe(

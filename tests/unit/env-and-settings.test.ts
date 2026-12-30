@@ -26,6 +26,24 @@ describe("parseEnv", () => {
   it("rejects an unrecognised switch value instead of guessing", () => {
     expect(() => parseEnv({ ...base, SEMBLE_ENABLED: "yes" })).toThrow();
   });
+
+  it("sends Grok jobs to the API unless the Grok Bot is chosen", () => {
+    expect(parseEnv(base).AI_TRANSPORT).toBe("api");
+    expect(parseEnv({ ...base, AI_TRANSPORT: "grok-bot" }).AI_TRANSPORT).toBe("grok-bot");
+    expect(() => parseEnv({ ...base, AI_TRANSPORT: "bot" })).toThrow();
+  });
+
+  it("accepts Grok Bot addresses over https, or plain http only to this computer", () => {
+    expect(parseEnv({ ...base, GROK_BOT_WEBHOOK_URL: "https://grok.example/hook" }).GROK_BOT_WEBHOOK_URL).toBe("https://grok.example/hook");
+    expect(parseEnv({ ...base, GROK_BOT_CALLBACK_URL: "http://localhost:3001/api/grok-bot/results" }).GROK_BOT_CALLBACK_URL).toBeDefined();
+    expect(() => parseEnv({ ...base, GROK_BOT_WEBHOOK_URL: "http://grok.example/hook" })).toThrow(/GROK_BOT_WEBHOOK_URL/);
+    expect(() => parseEnv({ ...base, GROK_BOT_CALLBACK_URL: "http://localhost.evil.example/x" })).toThrow(/GROK_BOT_CALLBACK_URL/);
+  });
+
+  it("requires a long Grok Bot callback secret", () => {
+    expect(() => parseEnv({ ...base, GROK_BOT_CALLBACK_SECRET: "short" })).toThrow(/GROK_BOT_CALLBACK_SECRET/);
+    expect(parseEnv({ ...base, GROK_BOT_CALLBACK_SECRET: "x".repeat(32) }).GROK_BOT_CALLBACK_SECRET).toHaveLength(32);
+  });
 });
 
 describe("settings definitions", () => {

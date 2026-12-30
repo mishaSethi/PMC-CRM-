@@ -9,7 +9,8 @@ import { SESSION_COOKIE } from "@/lib/auth/tokens";
 
 // /api/analytics needs no session cookie: each of its routes checks the API's Bearer
 // token itself (src/modules/analytics-api/http.ts) and answers 401 without it.
-const PUBLIC_PATHS = ["/login", "/setup", "/forgot-password", "/reset-password", "/api/health", "/api/analytics"];
+// /api/grok-bot/results is where the Grok Bot posts answers; it checks GROK_BOT_CALLBACK_SECRET itself.
+const PUBLIC_PATHS = ["/login", "/setup", "/forgot-password", "/reset-password", "/api/health", "/api/analytics", "/api/grok-bot/results"];
 
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;

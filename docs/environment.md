@@ -26,6 +26,11 @@ in `src/lib/env.ts` and refuses to start with a clear message if one is invalid.
 | `SEMBLE_ENABLED` | no | `false` | integrations | Kill-switch for Semble (read-only) |
 | `TRANSCRIPTION_ENABLED` | no | `false` | integrations | Kill-switch for the speech-to-text provider |
 | `AI_ANALYSIS_ENABLED` | no | `false` | integrations | Kill-switch for AI call analysis (Grok) |
+| `AI_TRANSPORT` | no | `api` | crm-worker, app | Where the Grok jobs go: `api` (Grok API) or `grok-bot` (a Grok Bot routine, see `docs/grok-bot-routine.md`) |
+| `GROK_BOT_WEBHOOK_URL` / `GROK_BOT_WEBHOOK_KEY` | for `grok-bot` | – | crm-worker, app | The routine's Webhook trigger address and key (https, or `http://localhost` for a local test) |
+| `GROK_BOT_CALLBACK_URL` | no | `APP_URL` + `/api/grok-bot/results` | crm-worker, app | Public address the Bot posts answers to (a tunnel address on a local computer) |
+| `GROK_BOT_CALLBACK_SECRET` | for `grok-bot` | – | app | Secret (32+ characters) the Bot sends with answers; saved in the Bot's Vault. Not set = `/api/grok-bot/results` is off |
+| `GROK_BOT_TIMEOUT_SECONDS` | no | `600` | crm-worker, app | How long a job waits for the Bot's answer before the call counts as failed (retried later) |
 | `XELION_BASE_URL` | for Xelion | – | app, worker | Xelion API base URL with tenant, ending in `/`, e.g. `https://tc01.xelion.com/api/v1/<tenant>/` (must be https) |
 | `XELION_USERNAME` | for Xelion* | – | app, worker | Dedicated Xelion user for the CRM. Must see all staff calls; two-step login must be off |
 | `XELION_PASSWORD` | for Xelion* | – | app, worker | Its password. Also the key that encrypts stored Xelion session tokens |

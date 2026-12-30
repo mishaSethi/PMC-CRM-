@@ -123,7 +123,10 @@ async function aiBlocked(): Promise<string | null> {
     if (!(err instanceof ProcessorNotApprovedError)) throw err;
     return err.reason === "disabled_by_environment" ? "AI analysis is switched off (AI_ANALYSIS_ENABLED=false)" : "Grok is not approved yet (Settings → Grok)";
   }
-  if (!getEnv().XAI_API_KEY) return "XAI_API_KEY is not set";
+  const env = getEnv();
+  if (env.AI_TRANSPORT === "grok-bot") {
+    if (!env.GROK_BOT_WEBHOOK_URL || !env.GROK_BOT_WEBHOOK_KEY || !env.GROK_BOT_CALLBACK_SECRET) return "Grok Bot is not set up (GROK_BOT_WEBHOOK_URL, GROK_BOT_WEBHOOK_KEY, GROK_BOT_CALLBACK_SECRET)";
+  } else if (!env.XAI_API_KEY) return "XAI_API_KEY is not set";
   if ((await getAnalysisState()).paused) return "AI analysis is paused";
   return null;
 }
