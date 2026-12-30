@@ -3,7 +3,7 @@
  * five Grok jobs (analysis, competitors, services, booking, coaching) using the
  * Grok Bot routine instead of the Grok API, so its results and plan usage can be checked.
  *
- *   AI_TRANSPORT=grok-bot GROK_BOT_BATCH_DAY=2026-12-29 GROK_BOT_BATCH_COUNT=30 \
+ *   AI_TRANSPORT=grok-bot GROK_BOT_BATCH_DAY=2026-12-29 GROK_BOT_BATCH_COUNT=30|all \
  *     node --import tsx scripts/grok-bot-batch.ts
  *
  * - Refuses to start unless AI_TRANSPORT=grok-bot: it never calls the Grok API.
@@ -115,7 +115,8 @@ async function main() {
   if (env.AI_TRANSPORT !== "grok-bot") throw new Error("AI_TRANSPORT must be grok-bot: this run never uses the Grok API.");
   const day = process.env.GROK_BOT_BATCH_DAY ?? "";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error("Set GROK_BOT_BATCH_DAY=YYYY-MM-DD");
-  const count = Math.min(Math.max(Number(process.env.GROK_BOT_BATCH_COUNT ?? 30) || 30, 1), 60);
+  // "all" = every transcribed call of the day.
+  const count = process.env.GROK_BOT_BATCH_COUNT === "all" ? 1000 : Math.min(Math.max(Number(process.env.GROK_BOT_BATCH_COUNT ?? 30) || 30, 1), 1000);
   const parallel = Math.min(Math.max(Number(process.env.GROK_BOT_BATCH_PARALLEL ?? 3) || 3, 1), 5);
 
   const list = await pickCalls(day, count);
