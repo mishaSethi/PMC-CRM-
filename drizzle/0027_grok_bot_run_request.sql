@@ -1,0 +1,1 @@
+ALTER TABLE "grok_bot_runs" ADD COLUMN "request" jsonb;

@@ -5,11 +5,13 @@ import { getEnv } from "@/lib/env";
 import { XaiError, type XaiUsage } from "@/integrations/xai/client";
 
 /**
- * Grok Bot transport (AI_TRANSPORT=grok-bot). Posts one job – the same system
- * instructions, call text and JSON schema the Grok API would get – to a Grok Bot
- * routine's Webhook trigger, then waits for the Bot to post the answer back to
- * /api/grok-bot/results. A 200 from the webhook only means "run accepted", so the
- * answer is awaited in grok_bot_runs.
+ * Grok Bot transport (AI_TRANSPORT=grok-bot). Stores one job – the same system
+ * instructions, call text and JSON schema the Grok API would get – in grok_bot_runs
+ * and wakes a Grok Bot routine through its Webhook trigger with a short message
+ * (the webhook cuts long bodies short). The Bot fetches the job from
+ * GET /api/grok-bot/results?run_id=…, then posts the answer back to the same
+ * address. A 200 from the webhook only means "run accepted", so the answer is
+ * awaited in grok_bot_runs.
  *
  * Missing settings throw a plain Error, which stops the round in every job.
  * Other errors are XaiError, worded like the API client's, so every job keeps its
@@ -39,8 +41,12 @@ export async function generateJsonViaGrokBot<T>(opts: {
 
   const db = getDb();
   await db.delete(grokBotRuns).where(sql`${grokBotRuns.sentAt} < now() - make_interval(days => ${KEEP_DAYS})`);
-  const [run] = await db.insert(grokBotRuns).values({ job: opts.schemaName }).returning({ id: grokBotRuns.id });
+  const [run] = await db
+    .insert(grokBotRuns)
+    .values({ job: opts.schemaName, request: { instructions: opts.system, input: opts.user, output_schema: opts.schema } })
+    .returning({ id: grokBotRuns.id });
   const runId = run!.id;
+  const replyTo = callbackUrl();
 
   let res: Response;
   try {
@@ -50,10 +56,8 @@ export async function generateJsonViaGrokBot<T>(opts: {
       body: JSON.stringify({
         run_id: runId,
         job: opts.schemaName,
-        reply_to: callbackUrl(),
-        instructions: opts.system,
-        input: opts.user,
-        output_schema: opts.schema,
+        job_url: `${replyTo}?run_id=${runId}`,
+        reply_to: replyTo,
       }),
       signal: AbortSignal.timeout(60_000),
     });
@@ -82,5 +86,5 @@ export async function generateJsonViaGrokBot<T>(opts: {
 }
 
 async function markRun(id: string, status: "failed" | "expired", error: string) {
-  await getDb().update(grokBotRuns).set({ status, error }).where(eq(grokBotRuns.id, id));
+  await getDb().update(grokBotRuns).set({ status, error, request: null }).where(eq(grokBotRuns.id, id));
 }

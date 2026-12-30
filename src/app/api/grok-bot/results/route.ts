@@ -6,12 +6,15 @@ import { safeEqual } from "@/lib/auth/tokens";
 import { getEnv } from "@/lib/env";
 
 /**
- * POST /api/grok-bot/results – where the Grok Bot routine posts its answer
- * (AI_TRANSPORT=grok-bot). Needs no login cookie (see src/proxy.ts): the Bot
- * proves itself with GROK_BOT_CALLBACK_SECRET as a Bearer token, kept in the
- * Bot's Vault. Body: { "run_id": "<uuid>", "result": { … } } or
- * { "run_id": "<uuid>", "error": "<what went wrong>" }.
- * Only a run that is still waiting is filled in; nothing else is changed.
+ * The Grok Bot routine's two calls (AI_TRANSPORT=grok-bot). Needs no login cookie
+ * (see src/proxy.ts): the Bot proves itself with GROK_BOT_CALLBACK_SECRET as a
+ * Bearer token, saved in the Bot as a secret.
+ *
+ * GET  /api/grok-bot/results?run_id=<uuid> – the job for a run still waiting:
+ *      { run_id, job, instructions, input, output_schema }.
+ * POST /api/grok-bot/results – the answer. Body: { "run_id": "<uuid>", "result": { … } }
+ *      or { "run_id": "<uuid>", "error": "<what went wrong>" }.
+ * Only a run that is still waiting is read or filled in; nothing else is changed.
  */
 
 const MAX_BYTES = 512 * 1024;
@@ -20,13 +23,33 @@ const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosnif
 
 const reply = (status: number, message: string) => Response.json({ ok: status === 200, message }, { status, headers: HEADERS });
 
-export async function POST(request: Request): Promise<Response> {
-  await connection();
+/** null when the caller may go on, otherwise the response to send. */
+function refuse(request: Request): Response | null {
   const secret = getEnv().GROK_BOT_CALLBACK_SECRET;
   if (!secret) return reply(503, "Grok Bot results are not enabled");
-
   const match = /^Bearer\s+(.+)$/i.exec((request.headers.get("authorization") ?? "").trim());
   if (!match || !safeEqual(match[1]!.trim(), secret)) return reply(401, "Unauthorised");
+  return null;
+}
+
+export async function GET(request: Request): Promise<Response> {
+  await connection();
+  const refused = refuse(request);
+  if (refused) return refused;
+  const runId = new URL(request.url).searchParams.get("run_id") ?? "";
+  if (!UUID.test(runId)) return reply(400, "run_id is missing or not a UUID");
+  const [row] = await getDb()
+    .select({ job: grokBotRuns.job, request: grokBotRuns.request })
+    .from(grokBotRuns)
+    .where(and(eq(grokBotRuns.id, runId), eq(grokBotRuns.status, "sent")));
+  if (!row?.request) return reply(404, "Unknown run, or it already has an answer or timed out");
+  return Response.json({ run_id: runId, job: row.job, ...(row.request as Record<string, unknown>) }, { headers: HEADERS });
+}
+
+export async function POST(request: Request): Promise<Response> {
+  await connection();
+  const refused = refuse(request);
+  if (refused) return refused;
 
   const raw = await request.text();
   if (raw.length > MAX_BYTES) return reply(413, "Body too large");
@@ -57,7 +80,7 @@ export async function POST(request: Request): Promise<Response> {
 
   const updated = await getDb()
     .update(grokBotRuns)
-    .set({ ...values, receivedAt: new Date() })
+    .set({ ...values, request: null, receivedAt: new Date() })
     .where(and(eq(grokBotRuns.id, body.run_id), eq(grokBotRuns.status, "sent")))
     .returning({ id: grokBotRuns.id });
   if (!updated.length) return reply(409, "Unknown run, or it already has an answer or timed out");
