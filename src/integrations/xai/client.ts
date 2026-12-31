@@ -1,6 +1,7 @@
 import { assertProcessorApproved } from "@/integrations/processor-gate";
 import { getEnv } from "@/lib/env";
 import { generateJsonViaGrokBot } from "@/integrations/grok-bot/client";
+import { currentBundle } from "@/integrations/grok-bot/combine";
 
 /**
  * Grok (xAI) – Responses API with structured output (a JSON schema the answer
@@ -48,7 +49,12 @@ export async function generateJson<T>(opts: {
   await assertProcessorApproved(XAI_PROCESSOR);
   const env = getEnv();
   // Same instructions and fields, answered by a Grok Bot routine instead of the API.
-  if (env.AI_TRANSPORT === "grok-bot") return generateJsonViaGrokBot<T>(opts);
+  // Inside the worker's per-call run (see grok-bot/combine), the call's jobs go out as one Bot run.
+  if (env.AI_TRANSPORT === "grok-bot") {
+    const bundle = currentBundle();
+    if (bundle) return (await bundle.request(opts)) as Awaited<ReturnType<typeof generateJson<T>>>;
+    return generateJsonViaGrokBot<T>(opts);
+  }
   if (!env.XAI_API_KEY) throw new XaiError("XAI_API_KEY is not set.");
 
   const res = await fetch(`${env.XAI_BASE_URL.replace(/\/$/, "")}/responses`, {

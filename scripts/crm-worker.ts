@@ -20,6 +20,9 @@
  *   4. Booking details said on calls (Semble → Call vs Booking).
  *   5. Staff coaching: coaching notes for each answered, transcribed call, then
  *      an overall summary per staff member (Staff → Coaching).
+ * With the Grok Bot (AI_TRANSPORT=grok-bot), steps 2–5 run per call instead and
+ * each call's jobs go to the Bot as one run (see combinedStep). While the Bot is
+ * switched off the calls wait, and the worker tries again with a growing pause.
  * Only one CRM worker runs at a time (PostgreSQL advisory lock).
  */
 import type { PoolClient } from "pg";
@@ -41,10 +44,14 @@ import { callsNeedingServiceScan, scanCallForServices, serviceScanBacklog } from
 import { appointmentCheckBacklog, callsNeedingAppointmentCheck, checkCallAppointments } from "@/modules/appointments/extract";
 import { syncLeads } from "@/modules/leads/sync";
 import { callsNeedingCoaching, coachCall, coachingBacklog, staffNeedingSummary, summariseStaff } from "@/modules/coaching/coach";
+import { generateJsonViaGrokBot } from "@/integrations/grok-bot/client";
+import { runCombined } from "@/integrations/grok-bot/combine";
 
 const INTERVAL_MS = 60_000;
 const BATCH = 12;
 const CONCURRENCY = 3;
+/** Calls sent to the Grok Bot at the same time (one run each): well inside its 200 runs an hour. */
+const BOT_CONCURRENCY = 2;
 const MAX_BACKOFF_MS = 15 * 60_000;
 const LOCK_KEY = 784_311_004; // arbitrary constant identifying the CRM worker lock
 
@@ -290,23 +297,102 @@ async function coachingStep(): Promise<boolean> {
   }
   if (fatal) throw fatal;
   // Summaries only once the calls are caught up, so each is written from a full set of notes.
-  if (ids.length < BATCH && !stopping) {
-    for (const ref of await staffNeedingSummary(2)) {
-      const at = new Date();
-      const r = await summariseStaff(ref);
-      await writeAnalysisLog({
-        kind: "coaching",
-        ok: r.status === "completed",
-        startedAt: at,
-        analysed: r.status === "completed" ? 1 : 0,
-        failed: r.status === "failed" ? 1 : 0,
-        costUsd: r.costUsd,
-        detail: `Staff coaching summary (${r.calls} calls): ${r.status === "completed" ? "updated" : (r.error ?? "not done")}.`,
-      });
-      log(`coaching summary ${ref}: ${r.status}`);
-    }
-  }
+  if (ids.length < BATCH) await staffSummaryStep();
   return ids.length === BATCH;
+}
+
+/** Overall coaching summaries for staff members that are due (two per round). */
+async function staffSummaryStep() {
+  if (stopping) return;
+  for (const ref of await staffNeedingSummary(2)) {
+    const at = new Date();
+    const r = await summariseStaff(ref);
+    await writeAnalysisLog({
+      kind: "coaching",
+      ok: r.status === "completed",
+      startedAt: at,
+      analysed: r.status === "completed" ? 1 : 0,
+      failed: r.status === "failed" ? 1 : 0,
+      costUsd: r.costUsd,
+      detail: `Staff coaching summary (${r.calls} calls): ${r.status === "completed" ? "updated" : (r.error ?? "not done")}.`,
+    });
+    log(`coaching summary ${ref}: ${r.status}`);
+  }
+}
+
+type BotJob = "analysis" | "competitors" | "services" | "booking" | "coaching";
+const BOT_JOBS: { job: BotJob; due: (limit: number) => Promise<string[]>; run: (id: string) => Promise<{ status: string }> }[] = [
+  { job: "analysis", due: callsNeedingAnalysis, run: (id) => analyseCall(id, { source: "worker" }) },
+  { job: "competitors", due: callsNeedingCompetitorScan, run: (id) => scanCallForCompetitors(id, { source: "worker" }) },
+  { job: "services", due: callsNeedingServiceScan, run: (id) => scanCallForServices(id) },
+  { job: "booking", due: callsNeedingAppointmentCheck, run: (id) => checkCallAppointments(id, { source: "worker" }) },
+  { job: "coaching", due: callsNeedingCoaching, run: (id) => coachCall(id, { source: "worker" }) },
+];
+
+/**
+ * Grok Bot: every call that has any of the five jobs due gets them all in ONE Bot
+ * run (see grok-bot/combine). Each job still checks and saves its own part, and
+ * a job that fails is retried on a later round like before. A Bot that is
+ * switched off or unreachable stops the round without marking any call.
+ * Returns true when more calls may be waiting.
+ */
+async function combinedStep(): Promise<boolean> {
+  const reason = await aiBlocked();
+  if (reason) {
+    await heartbeat(`Leads up to date. ${reason}.`);
+    return false;
+  }
+  const startedAt = new Date();
+  const lists = await Promise.all(BOT_JOBS.map((j) => j.due(BATCH)));
+  const jobsByCall = new Map<string, BotJob[]>();
+  lists.forEach((ids, i) => {
+    for (const id of ids) jobsByCall.set(id, [...(jobsByCall.get(id) ?? []), BOT_JOBS[i]!.job]);
+  });
+  const calls = [...jobsByCall.keys()].slice(0, BATCH);
+  if (!calls.length) {
+    await heartbeat("Up to date – waiting for new transcripts");
+    await updateAnalysisState({ lastRunAt: startedAt, consecutiveErrors: 0, lastError: null });
+    await staffSummaryStep();
+    return false;
+  }
+  await heartbeat(`Sending ${calls.length} call${calls.length === 1 ? "" : "s"} to the Grok Bot (one run per call)`);
+  const done = Object.fromEntries(BOT_JOBS.map((j) => [j.job, 0])) as Record<BotJob, number>;
+  let failedJobs = 0;
+  let callsDone = 0;
+  const queue = [...calls];
+  let fatal: unknown = null;
+  await Promise.all(
+    Array.from({ length: BOT_CONCURRENCY }, async () => {
+      while (queue.length && !fatal && !stopping) {
+        const id = queue.shift()!;
+        const jobs = BOT_JOBS.filter((j) => jobsByCall.get(id)!.includes(j.job));
+        const results = await runCombined(
+          jobs.map((j) => () => j.run(id)),
+          (req) => generateJsonViaGrokBot(req),
+        );
+        results.forEach((r, i) => {
+          if (r.status === "rejected") fatal ??= r.reason;
+          else if (r.value.status === "completed") done[jobs[i]!.job]++;
+          else if (r.value.status === "failed") failedJobs++;
+        });
+        if (results.every((r) => r.status === "fulfilled")) callsDone++;
+      }
+    }),
+  );
+  const backlog = await analysisBacklog();
+  await writeAnalysisLog({
+    kind: "round",
+    ok: !fatal && failedJobs === 0,
+    startedAt,
+    analysed: done.analysis,
+    failed: failedJobs,
+    costUsd: 0,
+    detail: `Grok Bot: ${callsDone} of ${calls.length} calls, one run each – analysis ${done.analysis}, competitors ${done.competitors}, services ${done.services}, booking details ${done.booking}, coaching ${done.coaching}${failedJobs ? `, ${failedJobs} job${failedJobs === 1 ? "" : "s"} to retry later` : ""}. ${backlog.toLocaleString("en-GB")} calls still waiting for analysis.`,
+  });
+  log(`grok-bot: ${callsDone}/${calls.length} calls, ${JSON.stringify(done)}, ${failedJobs} failed, ${backlog} waiting`);
+  if (fatal) throw fatal;
+  await updateAnalysisState({ lastRunAt: startedAt, ...(done.analysis ? { lastSuccessAt: new Date() } : {}), consecutiveErrors: 0, lastError: null });
+  return calls.length === BATCH || lists.some((ids) => ids.length === BATCH);
 }
 
 /** Other clinics named on calls. Returns true when a full batch was checked (more may be waiting). */
@@ -397,6 +483,12 @@ async function competitorStep(): Promise<boolean> {
   return ids.length === BATCH;
 }
 
+/** Grok Bot with one run per call (the default for the Bot; GROK_BOT_SEPARATE_RUNS=true sends one run per job). */
+const combineForBot = () => {
+  const env = getEnv();
+  return env.AI_TRANSPORT === "grok-bot" && !env.GROK_BOT_SEPARATE_RUNS;
+};
+
 async function main() {
   const lockClient = await getPool().connect();
   const { rows } = await lockClient.query<{ ok: boolean }>("select pg_try_advisory_lock($1) as ok", [LOCK_KEY]);
@@ -416,16 +508,21 @@ async function main() {
       await listenForWork();
       await heartbeat("Updating leads");
       await leadsStep();
-      const more = await aiStep();
-      const moreCompetitors = await competitorStep();
-      const moreServices = await serviceStep();
-      const moreAppointments = await appointmentStep();
-      const moreCoaching = await coachingStep();
+      let more: boolean;
+      if (combineForBot()) more = await combinedStep();
+      else {
+        const moreAnalysis = await aiStep();
+        const moreCompetitors = await competitorStep();
+        const moreServices = await serviceStep();
+        const moreAppointments = await appointmentStep();
+        const moreCoaching = await coachingStep();
+        more = moreAnalysis || moreCompetitors || moreServices || moreAppointments || moreCoaching;
+      }
       // Again, so names and details the AI found on this round reach Leads straight away.
       await leadsStep();
       await pruneAnalysisLog();
       backoff = 0;
-      if (more || moreCompetitors || moreServices || moreAppointments || moreCoaching) continue;
+      if (more) continue;
       await idle(INTERVAL_MS);
     } catch (err) {
       backoff = Math.min(backoff ? backoff * 2 : 60_000, MAX_BACKOFF_MS);

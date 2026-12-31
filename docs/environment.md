@@ -31,6 +31,7 @@ in `src/lib/env.ts` and refuses to start with a clear message if one is invalid.
 | `GROK_BOT_CALLBACK_URL` | no | `APP_URL` + `/api/grok-bot/results` | crm-worker, app | Public address the Bot posts answers to (a tunnel address on a local computer) |
 | `GROK_BOT_CALLBACK_SECRET` | for `grok-bot` | – | app | Secret (32+ characters) the Bot sends with answers; saved in the Bot's Vault. Not set = `/api/grok-bot/results` is off |
 | `GROK_BOT_TIMEOUT_SECONDS` | no | `600` | crm-worker, app | How long a job waits for the Bot's answer before the call counts as failed (retried later) |
+| `GROK_BOT_SEPARATE_RUNS` | no | `false` | crm-worker | `false` = the CRM worker sends each call's Grok jobs to the Bot as one run; `true` = one run per job |
 | `XELION_BASE_URL` | for Xelion | – | app, worker | Xelion API base URL with tenant, ending in `/`, e.g. `https://tc01.xelion.com/api/v1/<tenant>/` (must be https) |
 | `XELION_USERNAME` | for Xelion* | – | app, worker | Dedicated Xelion user for the CRM. Must see all staff calls; two-step login must be off |
 | `XELION_PASSWORD` | for Xelion* | – | app, worker | Its password. Also the key that encrypts stored Xelion session tokens |

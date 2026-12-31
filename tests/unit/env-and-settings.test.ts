@@ -40,6 +40,11 @@ describe("parseEnv", () => {
     expect(() => parseEnv({ ...base, GROK_BOT_CALLBACK_URL: "http://localhost.evil.example/x" })).toThrow(/GROK_BOT_CALLBACK_URL/);
   });
 
+  it("sends each call's Grok Bot jobs as one run unless separate runs are asked for", () => {
+    expect(parseEnv(base).GROK_BOT_SEPARATE_RUNS).toBe(false);
+    expect(parseEnv({ ...base, GROK_BOT_SEPARATE_RUNS: "true" }).GROK_BOT_SEPARATE_RUNS).toBe(true);
+  });
+
   it("requires a long Grok Bot callback secret", () => {
     expect(() => parseEnv({ ...base, GROK_BOT_CALLBACK_SECRET: "short" })).toThrow(/GROK_BOT_CALLBACK_SECRET/);
     expect(parseEnv({ ...base, GROK_BOT_CALLBACK_SECRET: "x".repeat(32) }).GROK_BOT_CALLBACK_SECRET).toHaveLength(32);

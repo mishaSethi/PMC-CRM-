@@ -98,6 +98,9 @@ const envSchema = z.object({
   GROK_BOT_CALLBACK_SECRET: optionalSecret.refine((v) => v === undefined || v.length >= 32, "GROK_BOT_CALLBACK_SECRET must be at least 32 characters"),
   // How long a job waits for the Bot's answer before counting the call as failed (it is retried later).
   GROK_BOT_TIMEOUT_SECONDS: z.coerce.number().int().min(60).max(3600).default(600),
+  // The CRM worker sends each call's jobs to the Bot as ONE run (about 5x fewer runs).
+  // true = one run per job instead, as before.
+  GROK_BOT_SEPARATE_RUNS: flag,
 
   // Xelion telephony (read-only). Base URL form: https://<host>/api/v1/<tenant>/
   XELION_BASE_URL: optionalText.pipe(

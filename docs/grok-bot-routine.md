@@ -80,8 +80,17 @@ http://localhost:3001`). `AI_TRANSPORT=api` (the default) goes back to the Grok 
   is retried later like any failed Grok answer.
 - The webhook cuts long messages short, so it only carries the run id and two addresses; the
   job waits in `grok_bot_runs.request` and is cleared when the run ends. Rows are kept 7 days.
-- Grok Bot limits: 200 runs an hour per routine and 300 an hour across a Bot. Each call is
-  up to 5 runs.
+- One run per call: the CRM worker sends a call's jobs (analysis, competitors, services,
+  booking details, coaching) together as ONE run. The job then holds each task's own
+  instructions and input, and its `output_schema` has one part per task; the routine needs no
+  change. Each part is checked and saved like a separate answer, and a missing part fails only
+  that task. `GROK_BOT_SEPARATE_RUNS=true` goes back to one run per job. Staff coaching
+  summaries and the buttons in the CRM still send one run each.
+- Bot switched off: when the webhook refuses the run (routine paused, over its limit, wrong
+  key) or cannot be reached, no call is marked failed. The worker waits (1 minute, doubling
+  up to 15 minutes) and tries again, so the waiting calls are analysed once the Bot is back on.
+- Grok Bot limits: 200 runs an hour per routine and 300 an hour across a Bot. The worker sends
+  two calls at a time.
 - Usage comes out of the Grok subscription's weekly allowance (shared with the account's own
   Grok use). When it runs out, runs stop until the weekly reset unless prepaid credit is
   available.

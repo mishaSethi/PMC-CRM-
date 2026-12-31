@@ -13,11 +13,21 @@ import { XaiError, type XaiUsage } from "@/integrations/xai/client";
  * address. A 200 from the webhook only means "run accepted", so the answer is
  * awaited in grok_bot_runs.
  *
- * Missing settings throw a plain Error, which stops the round in every job.
- * Other errors are XaiError, worded like the API client's, so every job keeps its
- * own handling: "did not finish" / "valid JSON" fail just this call (retried
- * later), anything else (key, limit, network) stops the round.
+ * Missing settings throw a plain Error, and a webhook that is switched off, over
+ * its limit or not reachable throws GrokBotUnavailableError (not an XaiError):
+ * every job passes both up without marking the call, so the worker waits and
+ * tries again, and the calls are analysed once the Bot is back on.
+ * Problems with one answer are XaiError, worded like the API client's
+ * ("did not finish" / "valid JSON"), and fail just that call (retried later).
  */
+
+/** The Bot's webhook refused or could not be reached: nothing is wrong with the call. */
+export class GrokBotUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GrokBotUnavailableError";
+  }
+}
 
 const POLL_MS = 2000;
 const KEEP_DAYS = 7;
@@ -63,13 +73,14 @@ export async function generateJsonViaGrokBot<T>(opts: {
     });
   } catch (err) {
     await markRun(runId, "failed", "Webhook not reachable");
-    throw new XaiError(`Grok Bot webhook not reachable: ${err instanceof Error ? err.message : String(err)}`);
+    throw new GrokBotUnavailableError(`Grok Bot webhook not reachable: ${err instanceof Error ? err.message : String(err)}`);
   }
   if (!res.ok) {
     const detail = (await res.text().catch(() => "")).slice(0, 300) || "no detail";
     await markRun(runId, "failed", `Webhook HTTP ${res.status}`);
-    // 400 would be about this request; keep it per call like the API client does.
-    throw new XaiError(`Grok Bot webhook refused the run (HTTP ${res.status}): ${detail}`, res.status);
+    // The webhook body is the same short message for every call, so a refusal is about the
+    // routine (switched off, over its limit, wrong key), never about this call.
+    throw new GrokBotUnavailableError(`Grok Bot is switched off or refused the run (HTTP ${res.status}): ${detail}`);
   }
 
   const deadline = Date.now() + env.GROK_BOT_TIMEOUT_SECONDS * 1000;
