@@ -95,6 +95,20 @@ export function callbackWhere(status: CallbackStatus): SQL {
   }
 }
 
+/**
+ * Missed Calls "Staff member" filter: missed calls whose follow-up was handled by
+ * this staff member (Xelion user ref), the same person the "Handled by" column shows:
+ * whoever took the first answered follow-up (called back, or answered when the
+ * caller rang again), else whoever last tried to ring the caller back.
+ */
+export function followedUpByWhere(staffRef: string): SQL {
+  const f = followUps(sql`${calls.startedAt}`, sql`${calls.customerKey}`);
+  const answered = sql`exists (select 1 from calls x where ${f} and x.outcome = 'answered')`;
+  const reachedBy = sql`(select x.xelion_user_ref from calls x where ${f} and x.outcome = 'answered' order by x.started_at, x.direction desc limit 1)`;
+  const triedBy = sql`(select x.xelion_user_ref from calls x where ${f} and x.direction = 'outbound' and x.xelion_user_ref is not null order by x.started_at desc limit 1)`;
+  return sql`(case when ${answered} then ${reachedBy} else ${triedBy} end) = ${staffRef}`;
+}
+
 /** Figures for the Missed Calls tiles, for the missed calls matching `where` (period starting at `start`). */
 export async function missedCallbackStats(where: SQL | undefined, start: Date | null) {
   const callerKey = sql`${calls.customerKey}`;

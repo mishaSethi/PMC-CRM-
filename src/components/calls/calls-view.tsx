@@ -183,8 +183,8 @@ export async function CallsView({ user, scope, filters: requested, timeZone, bas
     listPhoneLineNames(),
     // The usual wait per location, to compare each call's waiting time with (waiting time details).
     hideList ? ({} as WaitBenchmarks) : waitBenchmarks(user, scope, timeZone),
-    // All Calls: the "Staff member" filter.
-    showBooking ? listCallStaff(user, scope) : Promise.resolve([]),
+    // All Calls and Missed Calls: the "Staff member" filter.
+    showBooking || missedPage ? listCallStaff(user, scope) : Promise.resolve([]),
   ]);
   const { rows, total } = list;
   // Missed Calls: each row is the newest missed call of its caller; the group holds the count and every attempt.
@@ -358,8 +358,8 @@ export async function CallsView({ user, scope, filters: requested, timeZone, bas
             <option value="no">Without recording</option>
           </select>
         </label>
-        {showBooking && staffList.length > 0 && (
-          <label>
+        {(showBooking || missedPage) && staffList.length > 0 && (
+          <label title={missedPage ? "Missed calls followed up by this staff member: they called the caller back, answered when the caller rang again, or tried to ring back" : undefined}>
             <span className="block text-xs font-medium text-slate-600">Staff member</span>
             <select name="staff" defaultValue={filters.staff ?? ""} className={clsx(inputClass, "mt-1 max-w-56")}>
               <option value="">All</option>

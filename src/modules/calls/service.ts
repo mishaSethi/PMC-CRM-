@@ -10,7 +10,7 @@ import { addDays, formatDayRange, parseDay, startOfDayIn, todayIn } from "@/lib/
 import { getEnv } from "@/lib/env";
 import { MAX_PATIENTS_PER_NUMBER } from "@/modules/booking-match/verify";
 import { resolveScope, type Scope } from "@/lib/rbac/permissions";
-import { CALLBACK_STATUSES, callbackWhere, missedCallbackStats, type CallbackStatus } from "./callbacks";
+import { CALLBACK_STATUSES, callbackWhere, followedUpByWhere, missedCallbackStats, type CallbackStatus } from "./callbacks";
 
 /**
  * Reading calls imported from Xelion, limited to what the user may see:
@@ -205,7 +205,8 @@ export function filterWhereFrom(
   // A pressed summary tile narrows the list only, so the tiles keep showing every figure.
   if (withOutcome && f.tile) conditions.push(tileWhere(f.tile));
   if (f.line) conditions.push(eq(calls.phoneLineName, f.line));
-  if (f.staff) conditions.push(eq(calls.xelionUserRef, f.staff));
+  // Missed calls have no staff member of their own: there the filter is who followed the call up.
+  if (f.staff) conditions.push(f.outcome === "missed" && f.direction === "inbound" ? followedUpByWhere(f.staff) : eq(calls.xelionUserRef, f.staff));
   if (f.coach) conditions.push(coachWhere(f.coach));
   if (f.source) conditions.push(bookingSourceWhere(f.source));
   const q = f.q?.trim();

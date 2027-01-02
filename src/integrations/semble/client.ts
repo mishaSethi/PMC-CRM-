@@ -120,6 +120,15 @@ export class SembleClient {
     const firstError = body?.errors?.[0];
     const authLike = res.status === 401 || res.status === 403 || /unauth|forbidden|token/i.test(firstError?.message ?? "") || firstError?.extensions?.code === "UNAUTHENTICATED";
     if (!res.ok || !body?.data) {
+      // A 401/403 that is not a GraphQL reply (a plain web page) comes from Semble's front door, before the
+      // token is read: Semble is refusing the connection (an outage or a block), not rejecting the token.
+      if ((res.status === 401 || res.status === 403) && body === null) {
+        throw new SembleError(
+          "server",
+          `Semble refused the connection (HTTP ${res.status}) before checking the API token. This is usually a Semble API outage or block: see status.semble.io or contact support@semble.io. The CRM keeps retrying by itself.`,
+          res.status,
+        );
+      }
       const detail = firstError?.message ? `: ${firstError.message}` : "";
       const kind: SembleErrorKind = authLike ? "auth" : res.status === 429 ? "rate_limited" : res.status >= 500 ? "server" : "bad_response";
       const hint = kind === "auth" ? " Check SEMBLE_API_TOKEN and that the token's role can view patients and bookings." : "";
